@@ -198,107 +198,105 @@ fn coreconf_field_length_function_uses_key_5_and_6() {
 }
 
 #[test]
-fn universal_coreconf_entry_accepts_optional_target_for_ignore_value_sent() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let root = rule_with_fields(vec![universal_coreconf_field(UniversalField {
-        entry_index: 0,
-        option_number: 11,
-        target: None,
-        matching_sid: sid_value("mo-ignore"),
-        matching_value: None,
-        cda_sid: sid_value("cda-value-sent"),
-        space_sid: sid_value("space-id-coap"),
-    })]);
-    let mut cbor = Vec::new();
-    ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-
-    let context = RuleContext::from_cbor_slice(&cbor, registry).unwrap();
-    assert_eq!(
-        context.rules().rules()[0].fields()[0].target,
-        TargetValue::None
-    );
-}
-
-#[test]
-fn normal_coreconf_entries_accept_optional_targets_when_semantics_allow() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    for (field_sid, length, cda_sid) in [
+fn coreconf_optional_and_missing_targets_follow_cda_semantics() {
+    let optional_cases = [
         (
-            sid_value("fid-ipv6-hoplimit"),
+            "universal ignore/value-sent",
+            rule_with_fields(vec![universal_coreconf_field(UniversalField {
+                entry_index: 0,
+                option_number: 11,
+                target: None,
+                matching_sid: sid_value("mo-ignore"),
+                matching_value: None,
+                cda_sid: sid_value("cda-value-sent"),
+                space_sid: sid_value("space-id-coap"),
+            })]),
+        ),
+        (
+            "normal value-sent",
+            rule_with_fields(vec![normal_coreconf_field(CoreconfField {
+                entry_index: 0,
+                field_sid: sid_value("fid-ipv6-hoplimit"),
+                length: int(8),
+                length_value: None,
+                direction_sid: sid_value("di-bidirectional"),
+                field_position: 1,
+                target: None,
+                matching_sid: sid_value("mo-ignore"),
+                matching_value: None,
+                cda_sid: sid_value("cda-value-sent"),
+            })]),
+        ),
+        (
+            "normal compute",
+            rule_with_fields(vec![normal_coreconf_field(CoreconfField {
+                entry_index: 0,
+                field_sid: sid_value("fid-ipv6-payload-length"),
+                length: int(16),
+                length_value: None,
+                direction_sid: sid_value("di-bidirectional"),
+                field_position: 1,
+                target: None,
+                matching_sid: sid_value("mo-ignore"),
+                matching_value: None,
+                cda_sid: sid_value("cda-compute"),
+            })]),
+        ),
+    ];
+    for (label, root) in optional_cases {
+        let registry = SidRegistry::load_path(sid_fixture()).unwrap();
+        let mut cbor = Vec::new();
+        ciborium::ser::into_writer(&root, &mut cbor).unwrap();
+        let context = RuleContext::from_cbor_slice(&cbor, registry)
+            .unwrap_or_else(|error| panic!("{label}: optional target rejected: {error}"));
+        assert_eq!(
+            context.rules().rules()[0].fields()[0].target,
+            TargetValue::None,
+            "{label}: optional target was not preserved as None"
+        );
+    }
+
+    let missing_cases = [
+        (
+            "equal matching",
+            "fid-ipv6-version",
+            4,
+            "mo-equal",
+            "cda-not-sent",
+        ),
+        (
+            "not-sent CDA",
+            "fid-ipv6-hoplimit",
             8,
-            sid_value("cda-value-sent"),
+            "mo-ignore",
+            "cda-not-sent",
         ),
-        (
-            sid_value("fid-ipv6-payload-length"),
-            16,
-            sid_value("cda-compute"),
-        ),
-    ] {
+    ];
+    for (label, field, length, matching, cda) in missing_cases {
         let root = rule_with_fields(vec![normal_coreconf_field(CoreconfField {
             entry_index: 0,
-            field_sid,
+            field_sid: sid_value(field),
             length: int(length),
             length_value: None,
             direction_sid: sid_value("di-bidirectional"),
             field_position: 1,
             target: None,
-            matching_sid: sid_value("mo-ignore"),
+            matching_sid: sid_value(matching),
             matching_value: None,
-            cda_sid,
+            cda_sid: sid_value(cda),
         })]);
+        let registry = SidRegistry::load_path(sid_fixture()).unwrap();
         let mut cbor = Vec::new();
         ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-
-        let context = RuleContext::from_cbor_slice(&cbor, registry.clone()).unwrap();
-        assert_eq!(
-            context.rules().rules()[0].fields()[0].target,
-            TargetValue::None
+        let error = match RuleContext::from_cbor_slice(&cbor, registry) {
+            Ok(_) => panic!("{label}: missing target unexpectedly loaded"),
+            Err(error) => error,
+        };
+        assert!(
+            error.to_string().contains("byte target"),
+            "{label}: missing target diagnostic changed: {error}"
         );
     }
-}
-
-#[test]
-fn coreconf_entry_rejects_missing_target_for_equal_matching() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let root = rule_with_fields(vec![normal_coreconf_field(CoreconfField {
-        entry_index: 0,
-        field_sid: sid_value("fid-ipv6-version"),
-        length: int(4),
-        length_value: None,
-        direction_sid: sid_value("di-bidirectional"),
-        field_position: 1,
-        target: None,
-        matching_sid: sid_value("mo-equal"),
-        matching_value: None,
-        cda_sid: sid_value("cda-not-sent"),
-    })]);
-    let mut cbor = Vec::new();
-    ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-
-    let error = RuleContext::from_cbor_slice(&cbor, registry).unwrap_err();
-    assert!(error.to_string().contains("byte target"), "{error}");
-}
-
-#[test]
-fn coreconf_entry_rejects_missing_target_for_not_sent() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let root = rule_with_fields(vec![normal_coreconf_field(CoreconfField {
-        entry_index: 0,
-        field_sid: sid_value("fid-ipv6-hoplimit"),
-        length: int(8),
-        length_value: None,
-        direction_sid: sid_value("di-bidirectional"),
-        field_position: 1,
-        target: None,
-        matching_sid: sid_value("mo-ignore"),
-        matching_value: None,
-        cda_sid: sid_value("cda-not-sent"),
-    })]);
-    let mut cbor = Vec::new();
-    ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-
-    let error = RuleContext::from_cbor_slice(&cbor, registry).unwrap_err();
-    assert!(error.to_string().contains("byte target"), "{error}");
 }
 
 #[test]
@@ -350,12 +348,20 @@ fn universal_value_is_not_narrowed_during_rule_loading() {
 }
 
 #[test]
-fn singleton_mapping_target_preserves_mapping_shape() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    for (matching_sid, cda_sid) in [
-        (sid_value("mo-match-mapping"), sid_value("cda-value-sent")),
-        (sid_value("mo-ignore"), sid_value("cda-mapping-sent")),
-    ] {
+fn coreconf_mapping_targets_preserve_shape_order_and_indexes() {
+    let singleton_cases = [
+        (
+            "singleton match-mapping/value-sent",
+            sid_value("mo-match-mapping"),
+            sid_value("cda-value-sent"),
+        ),
+        (
+            "singleton ignore/mapping-sent",
+            sid_value("mo-ignore"),
+            sid_value("cda-mapping-sent"),
+        ),
+    ];
+    for (label, matching_sid, cda_sid) in singleton_cases {
         let root = rule_with_fields(vec![normal_coreconf_field(CoreconfField {
             entry_index: 0,
             field_sid: sid_value("fid-ipv6-version"),
@@ -368,43 +374,19 @@ fn singleton_mapping_target_preserves_mapping_shape() {
             matching_value: None,
             cda_sid,
         })]);
+        let registry = SidRegistry::load_path(sid_fixture()).unwrap();
         let mut cbor = Vec::new();
         ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-
-        let context = RuleContext::from_cbor_slice(&cbor, registry.clone()).unwrap();
+        let context = RuleContext::from_cbor_slice(&cbor, registry)
+            .unwrap_or_else(|error| panic!("{label}: {error}"));
         assert_eq!(
             context.rules().rules()[0].fields()[0].target,
-            TargetValue::Mapping(vec![vec![0xab]])
+            TargetValue::Mapping(vec![vec![0xab]]),
+            "{label}: singleton mapping shape changed"
         );
     }
-}
 
-#[test]
-fn empty_mapping_target_is_rejected() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let root = rule_with_fields(vec![normal_coreconf_field(CoreconfField {
-        entry_index: 0,
-        field_sid: sid_value("fid-ipv6-version"),
-        length: int(8),
-        length_value: None,
-        direction_sid: sid_value("di-bidirectional"),
-        field_position: 1,
-        target: Some(target_list(vec![])),
-        matching_sid: sid_value("mo-match-mapping"),
-        matching_value: None,
-        cda_sid: sid_value("cda-mapping-sent"),
-    })]);
-    let mut cbor = Vec::new();
-    ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-
-    let error = RuleContext::from_cbor_slice(&cbor, registry).unwrap_err();
-    assert!(error.to_string().contains("non-empty mapping"), "{error}");
-}
-
-#[test]
-fn target_mapping_is_ordered_by_explicit_index() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let root = rule_with_fields(vec![normal_coreconf_field(CoreconfField {
+    let ordered_root = rule_with_fields(vec![normal_coreconf_field(CoreconfField {
         entry_index: 0,
         field_sid: sid_value("fid-ipv6-version"),
         length: int(8),
@@ -419,64 +401,54 @@ fn target_mapping_is_ordered_by_explicit_index() {
         matching_value: None,
         cda_sid: sid_value("cda-mapping-sent"),
     })]);
+    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
     let mut cbor = Vec::new();
-    ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-
+    ciborium::ser::into_writer(&ordered_root, &mut cbor).unwrap();
     let context = RuleContext::from_cbor_slice(&cbor, registry).unwrap();
     assert_eq!(
         context.rules().rules()[0].fields()[0].target,
-        TargetValue::Mapping(vec![vec![0xab], vec![0xcd]])
+        TargetValue::Mapping(vec![vec![0xab], vec![0xcd]]),
+        "explicit mapping indexes were not ordered"
     );
-}
 
-#[test]
-fn duplicate_target_indexes_are_rejected() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let root = rule_with_fields(vec![normal_coreconf_field(CoreconfField {
-        entry_index: 0,
-        field_sid: sid_value("fid-ipv6-version"),
-        length: int(8),
-        length_value: None,
-        direction_sid: sid_value("di-bidirectional"),
-        field_position: 1,
-        target: Some(target_list_with_indexes(vec![
-            (0, bytes(&[0xab])),
-            (0, bytes(&[0xcd])),
-        ])),
-        matching_sid: sid_value("mo-match-mapping"),
-        matching_value: None,
-        cda_sid: sid_value("cda-mapping-sent"),
-    })]);
-    let mut cbor = Vec::new();
-    ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-
-    let error = RuleContext::from_cbor_slice(&cbor, registry).unwrap_err();
-    assert!(
-        error.to_string().contains("duplicate target index"),
-        "{error}"
-    );
-}
-
-#[test]
-fn non_consecutive_target_indexes_are_rejected() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let root = rule_with_fields(vec![normal_coreconf_field(CoreconfField {
-        entry_index: 0,
-        field_sid: sid_value("fid-ipv6-version"),
-        length: int(8),
-        length_value: None,
-        direction_sid: sid_value("di-bidirectional"),
-        field_position: 1,
-        target: Some(target_list_with_indexes(vec![(1, bytes(&[0xab]))])),
-        matching_sid: sid_value("mo-match-mapping"),
-        matching_value: None,
-        cda_sid: sid_value("cda-mapping-sent"),
-    })]);
-    let mut cbor = Vec::new();
-    ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-
-    let error = RuleContext::from_cbor_slice(&cbor, registry).unwrap_err();
-    assert!(error.to_string().contains("consecutive from 0"), "{error}");
+    let invalid_cases = [
+        ("empty mapping", target_list(vec![]), "non-empty mapping"),
+        (
+            "duplicate target index",
+            target_list_with_indexes(vec![(0, bytes(&[0xab])), (0, bytes(&[0xcd]))]),
+            "duplicate target index",
+        ),
+        (
+            "non-consecutive target index",
+            target_list_with_indexes(vec![(1, bytes(&[0xab]))]),
+            "consecutive from 0",
+        ),
+    ];
+    for (label, target, expected_message) in invalid_cases {
+        let root = rule_with_fields(vec![normal_coreconf_field(CoreconfField {
+            entry_index: 0,
+            field_sid: sid_value("fid-ipv6-version"),
+            length: int(8),
+            length_value: None,
+            direction_sid: sid_value("di-bidirectional"),
+            field_position: 1,
+            target: Some(target),
+            matching_sid: sid_value("mo-match-mapping"),
+            matching_value: None,
+            cda_sid: sid_value("cda-mapping-sent"),
+        })]);
+        let registry = SidRegistry::load_path(sid_fixture()).unwrap();
+        let mut cbor = Vec::new();
+        ciborium::ser::into_writer(&root, &mut cbor).unwrap();
+        let error = match RuleContext::from_cbor_slice(&cbor, registry) {
+            Ok(_) => panic!("{label}: invalid mapping unexpectedly loaded"),
+            Err(error) => error,
+        };
+        assert!(
+            error.to_string().contains(expected_message),
+            "{label}: diagnostic changed: {error}"
+        );
+    }
 }
 
 #[test]
@@ -559,67 +531,64 @@ fn duplicate_field_entry_indexes_are_rejected() {
 }
 
 #[test]
-fn rejects_entries_with_both_field_identity_forms() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let root = rule_with_fields(vec![map(vec![
-        (int(1), int(0)),
-        (int(2), sid_cbor("fid-ipv6-version")),
-        (int(3), sid_cbor("space-id-coap")),
-        (int(4), int(11)),
-        (int(5), int(4)),
-        (int(7), sid_cbor("di-bidirectional")),
-        (int(8), int(1)),
-        (int(9), target_list(vec![bytes(&[0x06])])),
-        (int(12), sid_cbor("mo-equal")),
-        (int(16), sid_cbor("cda-not-sent")),
-    ])]);
-    let mut cbor = Vec::new();
-    ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-
-    let error = RuleContext::from_cbor_slice(&cbor, registry).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("either field-id key 2 or both space-id key 3"),
-        "entry with ambiguous field identity should be rejected, got: {error}"
-    );
-}
-
-#[test]
-fn rejects_entries_without_current_field_identity_keys() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let root = map(vec![(
-        int(2574),
-        map(vec![(
-            int(23),
-            array(vec![map(vec![
-                (int(1), int(4)),
-                (int(2), int(3)),
-                (
+fn coreconf_field_identity_forms_are_validated() {
+    let cases = [
+        (
+            "both field identity forms",
+            rule_with_fields(vec![map(vec![
+                (int(1), int(0)),
+                (int(2), sid_cbor("fid-ipv6-version")),
+                (int(3), sid_cbor("space-id-coap")),
+                (int(4), int(11)),
+                (int(5), int(4)),
+                (int(7), sid_cbor("di-bidirectional")),
+                (int(8), int(1)),
+                (int(9), target_list(vec![bytes(&[0x06])])),
+                (int(12), sid_cbor("mo-equal")),
+                (int(16), sid_cbor("cda-not-sent")),
+            ])]),
+        ),
+        (
+            "missing field identity forms",
+            map(vec![(
+                int(2574),
+                map(vec![(
                     int(23),
                     array(vec![map(vec![
-                        (int(1), int(0)),
-                        (int(5), int(4)),
-                        (int(7), sid_cbor("di-bidirectional")),
-                        (int(8), int(1)),
-                        (int(9), target_list(vec![bytes(&[0x06])])),
-                        (int(12), sid_cbor("mo-equal")),
-                        (int(16), sid_cbor("cda-not-sent")),
+                        (int(1), int(4)),
+                        (int(2), int(3)),
+                        (
+                            int(23),
+                            array(vec![map(vec![
+                                (int(1), int(0)),
+                                (int(5), int(4)),
+                                (int(7), sid_cbor("di-bidirectional")),
+                                (int(8), int(1)),
+                                (int(9), target_list(vec![bytes(&[0x06])])),
+                                (int(12), sid_cbor("mo-equal")),
+                                (int(16), sid_cbor("cda-not-sent")),
+                            ])]),
+                        ),
                     ])]),
-                ),
-            ])]),
-        )]),
-    )]);
-    let mut cbor = Vec::new();
-    ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-
-    let error = RuleContext::from_cbor_slice(&cbor, registry).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("either field-id key 2 or both space-id key 3"),
-        "entry without a field identity should be rejected, got: {error}"
-    );
+                )]),
+            )]),
+        ),
+    ];
+    for (label, root) in cases {
+        let registry = SidRegistry::load_path(sid_fixture()).unwrap();
+        let mut cbor = Vec::new();
+        ciborium::ser::into_writer(&root, &mut cbor).unwrap();
+        let error = match RuleContext::from_cbor_slice(&cbor, registry) {
+            Ok(_) => panic!("{label}: invalid field identity unexpectedly loaded"),
+            Err(error) => error,
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("either field-id key 2 or both space-id key 3"),
+            "{label}: field identity diagnostic changed: {error}"
+        );
+    }
 }
 
 struct CoreconfField {

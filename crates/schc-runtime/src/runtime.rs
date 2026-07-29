@@ -124,24 +124,6 @@ impl Runtime {
         Ok(EncodedResult::new(frame, rule_id))
     }
 
-    /// Encodes one packet using explicit device, endpoint, and flow metadata.
-    ///
-    /// This compatibility wrapper returns only the exact-bit frame.
-    ///
-    /// # Errors
-    ///
-    /// Returns the errors described by [`Self::encode_detailed`].
-    pub fn encode(
-        &self,
-        device: &DeviceId,
-        endpoint: Endpoint,
-        flow: PacketFlow,
-        packet: &[u8],
-    ) -> Result<SchcFrame, RuntimeError> {
-        self.encode_detailed(device, endpoint, flow, packet)
-            .map(EncodedResult::into_frame)
-    }
-
     /// Decodes one exact-bit frame and reports the matched `RuleID`.
     ///
     /// # Errors
@@ -163,24 +145,6 @@ impl Runtime {
             .map_err(map_core_error)?;
         let rule_id = decoded.rule_id();
         Ok(DecodedResult::new(decoded.into_packet(), rule_id))
-    }
-
-    /// Decodes one exact-bit frame using explicit device, endpoint, and flow metadata.
-    ///
-    /// This compatibility wrapper returns only reconstructed packet bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns the errors described by [`Self::decode_detailed`].
-    pub fn decode(
-        &self,
-        device: &DeviceId,
-        endpoint: Endpoint,
-        flow: PacketFlow,
-        frame: &SchcFrame,
-    ) -> Result<Vec<u8>, RuntimeError> {
-        self.decode_detailed(device, endpoint, flow, frame)
-            .map(DecodedResult::into_packet)
     }
 
     /// Decodes raw octet-padded SCHC Packet bytes and reports the matched `RuleID`.
@@ -206,24 +170,6 @@ impl Runtime {
             .map_err(map_core_error)?;
         let rule_id = decoded.rule_id();
         Ok(DecodedResult::new(decoded.into_packet(), rule_id))
-    }
-
-    /// Decodes raw octet-padded SCHC Packet bytes.
-    ///
-    /// This compatibility wrapper returns only reconstructed packet bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns the errors described by [`Self::decode_padded_detailed`].
-    pub fn decode_padded(
-        &self,
-        device: &DeviceId,
-        endpoint: Endpoint,
-        flow: PacketFlow,
-        bytes: &[u8],
-    ) -> Result<Vec<u8>, RuntimeError> {
-        self.decode_padded_detailed(device, endpoint, flow, bytes)
-            .map(DecodedResult::into_packet)
     }
 
     fn ensure_device(&self, device: &DeviceId) -> Result<(), RuntimeError> {

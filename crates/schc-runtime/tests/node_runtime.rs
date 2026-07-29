@@ -1,7 +1,7 @@
 mod support;
 
 use schc_core::RuleId;
-use schc_runtime::{DeviceId, DeviceProfile, NodeRole, Runtime};
+use schc_runtime::NodeRole;
 use support::{context, downlink_packet, management_packet, node};
 
 #[test]
@@ -68,41 +68,4 @@ fn node_propagates_detailed_core_errors() {
         error,
         schc_runtime::RuntimeError::Core(schc_core::SchcError::NoMatchingRule)
     ));
-}
-
-#[test]
-fn runtime_detailed_results_and_compatibility_wrappers_agree() {
-    let id = DeviceId::new("local-device").unwrap();
-    let runtime = Runtime::new(id.clone(), context(), DeviceProfile::default()).unwrap();
-    let management = management_packet();
-    let detailed = runtime
-        .encode_detailed(
-            &id,
-            schc_runtime::Endpoint::Device,
-            schc_runtime::PacketFlow::Uplink,
-            &management,
-        )
-        .unwrap();
-    let frame = runtime
-        .encode(
-            &id,
-            schc_runtime::Endpoint::Device,
-            schc_runtime::PacketFlow::Uplink,
-            &management,
-        )
-        .unwrap();
-    assert_eq!(detailed.rule_id(), RuleId::new(1, 4));
-    assert_eq!(detailed.frame(), &frame);
-    assert_eq!(
-        runtime
-            .decode_padded_detailed(
-                &id,
-                schc_runtime::Endpoint::Core,
-                schc_runtime::PacketFlow::Uplink,
-                frame.bytes(),
-            )
-            .unwrap()
-            .packet(),
-        management.as_slice()
-    );
 }

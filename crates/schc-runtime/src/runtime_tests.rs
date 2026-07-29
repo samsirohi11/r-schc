@@ -80,7 +80,7 @@ fn runtime_rejects_missing_profile_values_as_core_errors() {
     let (bytes, bit_len) = frame_vector("udp-external-iid-reconstruction");
     let frame = SchcFrame::new(bytes, bit_len).unwrap();
     let error = runtime
-        .decode(&device, Endpoint::Core, PacketFlow::Uplink, &frame)
+        .decode_detailed(&device, Endpoint::Core, PacketFlow::Uplink, &frame)
         .unwrap_err();
     assert!(matches!(
         error,
@@ -94,11 +94,11 @@ fn runtime_rejects_wrong_device_and_invalid_paths() {
     let other = DeviceId::new("other-device").unwrap();
     let runtime = Runtime::new(device.clone(), context(), DeviceProfile::default()).unwrap();
     assert!(matches!(
-        runtime.encode(&other, Endpoint::Device, PacketFlow::Uplink, &[]),
+        runtime.encode_detailed(&other, Endpoint::Device, PacketFlow::Uplink, &[]),
         Err(RuntimeError::WrongDevice)
     ));
     assert!(matches!(
-        runtime.encode(&device, Endpoint::Core, PacketFlow::Uplink, &[]),
+        runtime.encode_detailed(&device, Endpoint::Core, PacketFlow::Uplink, &[]),
         Err(RuntimeError::InvalidPath {
             operation: Operation::Encode,
             ..
@@ -106,7 +106,7 @@ fn runtime_rejects_wrong_device_and_invalid_paths() {
     ));
     let frame = SchcFrame::new(vec![0x18], 8).unwrap();
     assert!(matches!(
-        runtime.decode(&device, Endpoint::Core, PacketFlow::Downlink, &frame),
+        runtime.decode_detailed(&device, Endpoint::Core, PacketFlow::Downlink, &frame),
         Err(RuntimeError::InvalidPath {
             operation: Operation::Decode,
             ..
@@ -130,7 +130,7 @@ fn fragmentation_is_a_typed_runtime_error() {
     )
     .unwrap();
     let encode_error = runtime
-        .encode(&device, Endpoint::Device, PacketFlow::Uplink, &packet)
+        .encode_detailed(&device, Endpoint::Device, PacketFlow::Uplink, &packet)
         .unwrap_err();
     assert!(matches!(
         encode_error,
@@ -141,7 +141,7 @@ fn fragmentation_is_a_typed_runtime_error() {
 
     let frame = SchcFrame::new(vec![0x80], 1).unwrap();
     let decode_error = runtime
-        .decode(&device, Endpoint::Core, PacketFlow::Uplink, &frame)
+        .decode_detailed(&device, Endpoint::Core, PacketFlow::Uplink, &frame)
         .unwrap_err();
     assert!(matches!(
         decode_error,
@@ -157,7 +157,7 @@ fn ordinary_core_errors_keep_their_typed_source() {
     let runtime = Runtime::new(device.clone(), context(), DeviceProfile::default()).unwrap();
     let frame = SchcFrame::new(vec![0xFF], 8).unwrap();
     let error = runtime
-        .decode(&device, Endpoint::Core, PacketFlow::Uplink, &frame)
+        .decode_detailed(&device, Endpoint::Core, PacketFlow::Uplink, &frame)
         .unwrap_err();
     assert!(matches!(
         error,

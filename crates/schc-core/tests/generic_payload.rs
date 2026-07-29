@@ -335,23 +335,7 @@ fn round_trip(context: RuleContext, direction: Direction, position: Position, pa
 }
 
 #[test]
-fn top_level_udp_generic_payload_round_trips() {
-    let packet = hex::decode(
-        "60000000000d114020010db8000000000000000000000001\
-         20010db800000000000000000000000216331633000d3427\
-         68656c6c6f",
-    )
-    .unwrap();
-    round_trip(
-        generic_udp_context(),
-        Direction::Up,
-        Position::Core,
-        &packet,
-    );
-}
-
-#[test]
-fn top_level_udp_generic_payload_is_bit_exact() {
+fn top_level_udp_generic_payload_round_trips_bit_exactly() {
     let packet = hex::decode(
         "60000000000d114020010db8000000000000000000000001\
          20010db800000000000000000000000216331633000d3427\
@@ -363,8 +347,24 @@ fn top_level_udp_generic_payload_is_bit_exact() {
         .compress(Direction::Up, &packet)
         .unwrap();
 
-    assert_eq!(compressed.bit_len(), 48);
-    assert_eq!(compressed.bytes(), b"\x75hello");
+    assert_eq!(
+        compressed.bit_len(),
+        48,
+        "top-level UDP generic payload: meaningful bit length changed"
+    );
+    assert_eq!(
+        compressed.bytes(),
+        b"\x75hello",
+        "top-level UDP generic payload: compressed bytes changed"
+    );
+    let restored = Decompressor::new(generic_udp_context())
+        .unwrap()
+        .decompress(Position::Core, compressed.bytes())
+        .unwrap();
+    assert_eq!(
+        restored, packet,
+        "top-level UDP generic payload: reconstructed packet changed"
+    );
 }
 
 #[test]
@@ -384,35 +384,33 @@ fn fixed_generic_payload_length_must_match_remaining_bytes() {
 }
 
 #[test]
-fn coap_generic_payload_round_trips_with_marker() {
-    let packet = hex::decode(
-        "60000000000f114020010db8000000000000000000000001\
-         20010db800000000000000000000000216331633000fcf60\
-         4001002aff6869",
-    )
-    .unwrap();
-    round_trip(
-        generic_coap_context(),
-        Direction::Up,
-        Position::Core,
-        &packet,
-    );
-}
-
-#[test]
-fn coap_generic_empty_payload_omits_marker() {
-    let packet = hex::decode(
-        "60000000000c114020010db8000000000000000000000001\
-         20010db800000000000000000000000216331633000c37d0\
-         4001002a",
-    )
-    .unwrap();
-    round_trip(
-        generic_coap_context(),
-        Direction::Up,
-        Position::Core,
-        &packet,
-    );
+fn coap_generic_payload_covers_marker_and_empty_cases() {
+    let cases = [
+        (
+            "non-empty payload emits marker",
+            "60000000000f114020010db8000000000000000000000001\
+             20010db800000000000000000000000216331633000fcf60\
+             4001002aff6869",
+        ),
+        (
+            "empty payload omits marker",
+            "60000000000c114020010db8000000000000000000000001\
+             20010db800000000000000000000000216331633000c37d0\
+             4001002a",
+        ),
+    ];
+    for (label, packet_hex) in cases {
+        let packet = hex::decode(packet_hex).unwrap_or_else(|error| panic!("{label}: {error}"));
+        let compressed = Compressor::new(generic_coap_context())
+            .unwrap_or_else(|error| panic!("{label}: context: {error}"))
+            .compress(Direction::Up, &packet)
+            .unwrap_or_else(|error| panic!("{label}: compression: {error}"));
+        let restored = Decompressor::new(generic_coap_context())
+            .unwrap_or_else(|error| panic!("{label}: context: {error}"))
+            .decompress(Position::Core, compressed.bytes())
+            .unwrap_or_else(|error| panic!("{label}: decompression: {error}"));
+        assert_eq!(restored, packet, "{label}: reconstructed packet changed");
+    }
 }
 
 #[test]

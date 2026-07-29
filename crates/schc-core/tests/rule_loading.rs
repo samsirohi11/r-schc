@@ -18,24 +18,6 @@ fn sid_value(identifier: &str) -> i128 {
 }
 
 #[test]
-fn sid_registry_loads_standard_sid_file_shape() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-
-    assert_eq!(
-        registry
-            .identifier(registry.sid("fid-ipv6-version").unwrap())
-            .unwrap(),
-        "fid-ipv6-version"
-    );
-    assert_eq!(
-        registry
-            .identifier(registry.sid("cda-value-sent").unwrap())
-            .unwrap(),
-        "cda-value-sent"
-    );
-}
-
-#[test]
 fn sid_registry_reports_missing_lookup_entries() {
     let registry = SidRegistry::default();
 
@@ -47,30 +29,6 @@ fn sid_registry_reports_missing_lookup_entries() {
         registry.identifier(42),
         Err(SchcError::UnknownSid { sid }) if sid == 42
     ));
-}
-
-#[test]
-fn json_rules_load_into_typed_context() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let json = r#"
-    {
-      "rules": [{
-        "rule_id": 3,
-        "rule_id_length": 4,
-        "fields": [
-          { "field": "fid-ipv6-version", "length_bits": 4, "direction": "bi", "target": "06", "mo": "equal", "cda": "not-sent" },
-          { "field": "fid-udp-length", "length_bits": 16, "direction": "bi", "target": null, "mo": "ignore", "cda": "compute" }
-        ]
-      }]
-    }
-    "#;
-
-    let context = RuleContext::from_json_str(json, registry).unwrap();
-
-    assert_eq!(context.rules().rules().len(), 1);
-    assert_eq!(context.rules().rules()[0].id().value(), 3);
-    assert_eq!(context.rules().rules()[0].id().bit_len(), 4);
-    assert_eq!(context.rules().rules()[0].fields().len(), 2);
 }
 
 #[test]
@@ -266,6 +224,10 @@ fn decision_tree_builds_from_rule_context() {
     }
     "#;
     let context = RuleContext::from_json_str(json, registry).unwrap();
+    assert_eq!(context.rules().rules().len(), 1);
+    assert_eq!(context.rules().rules()[0].id().value(), 3);
+    assert_eq!(context.rules().rules()[0].id().bit_len(), 4);
+    assert_eq!(context.rules().rules()[0].fields().len(), 2);
 
     let tree = DecisionTree::build(context.rules()).unwrap();
 
@@ -470,54 +432,6 @@ fn decision_tree_keeps_direction_split_branches_with_different_next_fields_separ
             );
         }
     }
-}
-
-#[test]
-fn cbor_rules_load_into_typed_context() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let root = map(vec![(
-        int(2574),
-        map(vec![(
-            int(23),
-            array(vec![map(vec![
-                (int(1), int(4)),
-                (int(2), int(3)),
-                (int(3), int(0)),
-                (
-                    int(23),
-                    array(vec![
-                        normal_field(
-                            0,
-                            sid_value("fid-ipv6-version"),
-                            4,
-                            sid_value("di-bidirectional"),
-                            bytes(&[0x06]),
-                            sid_value("mo-equal"),
-                            sid_value("cda-not-sent"),
-                        ),
-                        normal_field(
-                            1,
-                            sid_value("fid-ipv6-hoplimit"),
-                            8,
-                            sid_value("di-bidirectional"),
-                            bytes(&[0x40]),
-                            sid_value("mo-ignore"),
-                            sid_value("cda-value-sent"),
-                        ),
-                    ]),
-                ),
-            ])]),
-        )]),
-    )]);
-    let mut cbor = Vec::new();
-    ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-
-    let context = RuleContext::from_cbor_slice(&cbor, registry).unwrap();
-
-    assert_eq!(context.rules().rules().len(), 1);
-    assert_eq!(context.rules().rules()[0].id().value(), 3);
-    assert_eq!(context.rules().rules()[0].id().bit_len(), 4);
-    assert_eq!(context.rules().rules()[0].fields().len(), 2);
 }
 
 #[test]
@@ -742,26 +656,6 @@ fn normal_field_with_length_value(field: NormalFieldWithLengthValue) -> ciborium
     ])
 }
 
-fn normal_field(
-    entry_index: i128,
-    field_sid: i128,
-    length_bits: i128,
-    direction_sid: i128,
-    target: ciborium::value::Value,
-    matching_sid: i128,
-    cda_sid: i128,
-) -> ciborium::value::Value {
-    normal_field_with_length(
-        entry_index,
-        field_sid,
-        int(length_bits),
-        direction_sid,
-        target,
-        matching_sid,
-        cda_sid,
-    )
-}
-
 fn target_list(values: Vec<ciborium::value::Value>) -> ciborium::value::Value {
     array(
         values
@@ -792,151 +686,98 @@ fn int(value: i128) -> ciborium::value::Value {
     ciborium::value::Value::Integer(value.try_into().unwrap())
 }
 
-#[test]
-fn json_rule_id_rejects_prefix_collision() {
-    let registry = SidRegistry::default();
-    // Rule IDs in binary: `1` (1 bit) and `10` (2 bits). The 1-bit ID is a
-    // bit-prefix of the 2-bit ID, so decompression could select the wrong
-    // rule depending on insertion order.
-    let json = r#"
-    {
-      "rules": [
-        { "rule_id": 1, "rule_id_length": 1, "nature": "no-compression", "fields": [] },
-        { "rule_id": 2, "rule_id_length": 2, "nature": "no-compression", "fields": [] }
-      ]
-    }
-    "#;
-
-    let error = RuleContext::from_json_str(json, registry).unwrap_err();
-    assert!(matches!(
-        &error,
-        SchcError::AmbiguousRuleIdPrefix {
-            first_value: 1,
-            first_bits: 1,
-            second_value: 2,
-            second_bits: 2
-        }
-    ));
+fn assert_rule_id_prefix_error(
+    label: &str,
+    error: &SchcError,
+    first_value: u64,
+    first_bits: usize,
+    second_value: u64,
+    second_bits: usize,
+) {
+    assert!(
+        matches!(
+            &error,
+            SchcError::AmbiguousRuleIdPrefix {
+                first_value: actual_first_value,
+                first_bits: actual_first_bits,
+                second_value: actual_second_value,
+                second_bits: actual_second_bits,
+            } if *actual_first_value == first_value
+                && *actual_first_bits == first_bits
+                && *actual_second_value == second_value
+                && *actual_second_bits == second_bits
+        ),
+        "{label}: wrong typed error: {error}"
+    );
     let message = error.to_string();
     assert!(
         message.contains("ambiguous rule ID prefix"),
-        "error must identify the ambiguity, got: {message}"
+        "{label}: error must identify the ambiguity, got: {message}"
     );
     assert!(
-        message.contains("rule ID 1 (1 bits)"),
-        "error must name the prefix rule ID, got: {message}"
+        message.contains(&format!("rule ID {first_value} ({first_bits} bits)")),
+        "{label}: error must name the prefix rule ID, got: {message}"
     );
     assert!(
-        message.contains("rule ID 2 (2 bits)"),
-        "error must name the longer rule ID, got: {message}"
+        message.contains(&format!("rule ID {second_value} ({second_bits} bits)")),
+        "{label}: error must name the other rule ID, got: {message}"
     );
 }
 
 #[test]
-fn json_rule_id_reports_shorter_prefix_first_when_longer_id_appears_first() {
-    let registry = SidRegistry::default();
-    // Rule IDs in binary: `10` (2 bits) appears before `1` (1 bit). The shorter
-    // ID is still the bit-prefix and must be reported first in the error.
-    let json = r#"
-    {
-      "rules": [
-        { "rule_id": 2, "rule_id_length": 2, "nature": "no-compression", "fields": [] },
-        { "rule_id": 1, "rule_id_length": 1, "nature": "no-compression", "fields": [] }
-      ]
+fn rule_id_validation_covers_json_and_cbor_prefix_cases() {
+    let json_cases = [
+        (
+            "JSON prefix in insertion order",
+            r#"{"rules":[{"rule_id":1,"rule_id_length":1,"nature":"no-compression","fields":[]},{"rule_id":2,"rule_id_length":2,"nature":"no-compression","fields":[]}] }"#,
+            1,
+            1,
+            2,
+            2,
+        ),
+        (
+            "JSON shorter prefix reported first",
+            r#"{"rules":[{"rule_id":2,"rule_id_length":2,"nature":"no-compression","fields":[]},{"rule_id":1,"rule_id_length":1,"nature":"no-compression","fields":[]}] }"#,
+            1,
+            1,
+            2,
+            2,
+        ),
+        (
+            "JSON exact duplicate",
+            r#"{"rules":[{"rule_id":5,"rule_id_length":3,"nature":"no-compression","fields":[]},{"rule_id":5,"rule_id_length":3,"nature":"no-compression","fields":[]}] }"#,
+            5,
+            3,
+            5,
+            3,
+        ),
+    ];
+    for (label, json, first_value, first_bits, second_value, second_bits) in json_cases {
+        let error = match RuleContext::from_json_str(json, SidRegistry::default()) {
+            Ok(_) => panic!("{label}: ambiguous RuleID set unexpectedly loaded"),
+            Err(error) => error,
+        };
+        assert_rule_id_prefix_error(
+            label,
+            &error,
+            first_value,
+            first_bits,
+            second_value,
+            second_bits,
+        );
     }
+
+    let accepted = r#"{"rules":[{"rule_id":2,"rule_id_length":2,"nature":"no-compression","fields":[]},{"rule_id":6,"rule_id_length":3,"nature":"no-compression","fields":[]},{"rule_id":0,"rule_id_length":1,"nature":"no-compression","fields":[]}]}
     "#;
-
-    let error = RuleContext::from_json_str(json, registry).unwrap_err();
-    assert!(matches!(
-        &error,
-        SchcError::AmbiguousRuleIdPrefix {
-            first_value: 1,
-            first_bits: 1,
-            second_value: 2,
-            second_bits: 2
-        }
-    ));
-    let message = error.to_string();
-    assert!(
-        message.contains("ambiguous rule ID prefix"),
-        "error must identify the ambiguity, got: {message}"
-    );
-    assert!(
-        message.contains("rule ID 1 (1 bits)"),
-        "error must name the prefix rule ID, got: {message}"
-    );
-    assert!(
-        message.contains("rule ID 2 (2 bits)"),
-        "error must name the longer rule ID, got: {message}"
-    );
-}
-
-#[test]
-fn json_rule_id_rejects_exact_duplicate() {
-    let registry = SidRegistry::default();
-    // Two rules with the same rule ID value and bit length (binary `101`).
-    let json = r#"
-    {
-      "rules": [
-        { "rule_id": 5, "rule_id_length": 3, "nature": "no-compression", "fields": [] },
-        { "rule_id": 5, "rule_id_length": 3, "nature": "no-compression", "fields": [] }
-      ]
-    }
-    "#;
-
-    let error = RuleContext::from_json_str(json, registry).unwrap_err();
-    assert!(matches!(
-        &error,
-        SchcError::AmbiguousRuleIdPrefix {
-            first_value: 5,
-            first_bits: 3,
-            second_value: 5,
-            second_bits: 3
-        }
-    ));
-    let message = error.to_string();
-    assert!(
-        message.contains("ambiguous rule ID prefix"),
-        "error must identify the ambiguity, got: {message}"
-    );
-    assert!(
-        message.contains("rule ID 5 (3 bits)"),
-        "error must name the duplicate rule ID, got: {message}"
-    );
-}
-
-#[test]
-fn json_rule_id_accepts_non_prefixing_ids() {
-    let registry = SidRegistry::default();
-    // Rule IDs in binary: `10` (2 bits), `110` (3 bits), `0` (1 bit). None is a
-    // bit-prefix of another (top 2 bits of `110` are `11`, top 1 bit of `10` and
-    // `110` is `1` which differs from `0`).
-    let json = r#"
-    {
-      "rules": [
-        { "rule_id": 2, "rule_id_length": 2, "nature": "no-compression", "fields": [] },
-        { "rule_id": 6, "rule_id_length": 3, "nature": "no-compression", "fields": [] },
-        { "rule_id": 0, "rule_id_length": 1, "nature": "no-compression", "fields": [] }
-      ]
-    }
-    "#;
-
-    let context = RuleContext::from_json_str(json, registry).unwrap();
+    let context = RuleContext::from_json_str(accepted, SidRegistry::default()).unwrap();
     let ids = context
         .rules()
         .rules()
         .iter()
         .map(|rule| (rule.id().value(), rule.id().bit_len()))
         .collect::<Vec<_>>();
-    assert_eq!(ids, [(2, 2), (6, 3), (0, 1)]);
-}
+    assert_eq!(ids, [(2, 2), (6, 3), (0, 1)], "JSON accepted IDs changed");
 
-#[test]
-fn cbor_rule_id_rejects_prefix_collision() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    // CORECONF CBOR rule metadata keys: key 1 = rule ID length, key 2 = rule ID
-    // value, key 3 = rule nature, key 23 = entries. Two rules whose IDs collide:
-    // binary `1` (1 bit) is a bit-prefix of binary `10` (2 bits).
     let root = map(vec![(
         int(2574),
         map(vec![(
@@ -959,30 +800,9 @@ fn cbor_rule_id_rejects_prefix_collision() {
     )]);
     let mut cbor = Vec::new();
     ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-
-    let error = RuleContext::from_cbor_slice(&cbor, registry).unwrap_err();
-    assert!(matches!(
-        &error,
-        SchcError::AmbiguousRuleIdPrefix {
-            first_value: 1,
-            first_bits: 1,
-            second_value: 2,
-            second_bits: 2
-        }
-    ));
-    let message = error.to_string();
-    assert!(
-        message.contains("ambiguous rule ID prefix"),
-        "error must identify the ambiguity, got: {message}"
-    );
-    assert!(
-        message.contains("rule ID 1 (1 bits)"),
-        "error must name the prefix rule ID, got: {message}"
-    );
-    assert!(
-        message.contains("rule ID 2 (2 bits)"),
-        "error must name the longer rule ID, got: {message}"
-    );
+    let error = RuleContext::from_cbor_slice(&cbor, SidRegistry::load_path(sid_fixture()).unwrap())
+        .unwrap_err();
+    assert_rule_id_prefix_error("CBOR prefix collision", &error, 1, 1, 2, 2);
 }
 
 #[test]
@@ -1027,228 +847,87 @@ fn json_rule_rejects_lsb_without_msb() {
     ));
 }
 
-/// Asserts that an invalid CDA/MO combination error message includes the
-/// rule index, entry index, and names the CDA (`mapping-sent`) and the
-/// missing requirement (a mapping target).
 #[test]
-fn field_error_includes_rule_entry_and_cda_name_for_mapping_sent() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let json = r#"
-    {
-      "rules": [{
-        "rule_id": 1,
-        "rule_id_length": 4,
-        "fields": [
-          { "field": "fid-ipv6-hoplimit", "length_bits": 8, "direction": "bi", "target": "40", "mo": "ignore", "cda": "mapping-sent" }
-        ]
-      }]
+fn rule_field_diagnostics_preserve_context_and_names() {
+    let cases = [
+        (
+            "mapping-sent missing mapping target",
+            "fid-ipv6-hoplimit",
+            8,
+            "\"40\"",
+            "ignore",
+            "mapping-sent",
+            &["mapping-sent", "mapping target"][..],
+        ),
+        (
+            "lsb without msb",
+            "fid-ipv6-hoplimit",
+            8,
+            "\"40\"",
+            "ignore",
+            "lsb",
+            &["lsb", "msb"][..],
+        ),
+        (
+            "compute for non-computable field",
+            "fid-ipv6-hoplimit",
+            8,
+            "null",
+            "ignore",
+            "compute",
+            &["compute", "fid-ipv6-hoplimit"][..],
+        ),
+        (
+            "generic payload non-byte length",
+            "fid-payload",
+            7,
+            "null",
+            "ignore",
+            "value-sent",
+            &["fid-payload length", "whole bytes"][..],
+        ),
+        (
+            "unknown CDA",
+            "fid-ipv6-hoplimit",
+            8,
+            "null",
+            "ignore",
+            "bogus-cda",
+            &["bogus-cda"][..],
+        ),
+        (
+            "unknown matching operator",
+            "fid-ipv6-hoplimit",
+            8,
+            "null",
+            "bogus-mo",
+            "value-sent",
+            &["bogus-mo"][..],
+        ),
+    ];
+    for (label, field, length, target, matching, cda, expected_fragments) in cases {
+        let json = format!(
+            r#"{{"rules":[{{"rule_id":1,"rule_id_length":4,"fields":[{{"field":"{field}","length_bits":{length},"direction":"bi","target":{target},"mo":"{matching}","cda":"{cda}"}}]}}]}}"#
+        );
+        let message =
+            match RuleContext::from_json_str(&json, SidRegistry::load_path(sid_fixture()).unwrap())
+            {
+                Ok(_) => panic!("{label}: invalid field unexpectedly loaded"),
+                Err(error) => error.to_string(),
+            };
+        for fragment in expected_fragments {
+            assert!(
+                message.contains(fragment),
+                "{label}: diagnostic omitted {fragment:?}: {message}"
+            );
+        }
+        assert!(
+            message.contains("rule=0"),
+            "{label}: must name rule index: {message}"
+        );
+        assert!(
+            message.contains("entry=0"),
+            "{label}: must name entry index: {message}"
+        );
     }
-    "#;
-
-    let message = RuleContext::from_json_str(json, registry)
-        .unwrap_err()
-        .to_string();
-
-    assert!(
-        message.contains("rule=0"),
-        "must name rule index, got: {message}"
-    );
-    assert!(
-        message.contains("entry=0"),
-        "must name entry index, got: {message}"
-    );
-    assert!(
-        message.contains("mapping-sent"),
-        "must name the CDA, got: {message}"
-    );
-    assert!(
-        message.contains("mapping target"),
-        "must name the missing requirement, got: {message}"
-    );
-}
-
-/// Asserts that an `lsb`-without-`msb` error message includes the rule index,
-/// entry index, and names both the CDA (`lsb`) and the matching operator
-/// (`msb`).
-#[test]
-fn field_error_includes_rule_entry_and_cda_mo_names_for_lsb() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let json = r#"
-    {
-      "rules": [{
-        "rule_id": 1,
-        "rule_id_length": 4,
-        "fields": [
-          { "field": "fid-ipv6-hoplimit", "length_bits": 8, "direction": "bi", "target": "40", "mo": "ignore", "cda": "lsb" }
-        ]
-      }]
-    }
-    "#;
-
-    let message = RuleContext::from_json_str(json, registry)
-        .unwrap_err()
-        .to_string();
-
-    assert!(
-        message.contains("rule=0"),
-        "must name rule index, got: {message}"
-    );
-    assert!(
-        message.contains("entry=0"),
-        "must name entry index, got: {message}"
-    );
-    assert!(message.contains("lsb"), "must name the CDA, got: {message}");
-    assert!(
-        message.contains("msb"),
-        "must name the matching operator, got: {message}"
-    );
-}
-
-/// Asserts that a `compute`-for-non-computable-field error message includes
-/// the rule index, entry index, the CDA name (`compute`), and the field
-/// identifier.
-#[test]
-fn field_error_includes_rule_entry_and_field_name_for_compute() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let json = r#"
-    {
-      "rules": [{
-        "rule_id": 1,
-        "rule_id_length": 4,
-        "fields": [
-          { "field": "fid-ipv6-hoplimit", "length_bits": 8, "direction": "bi", "target": null, "mo": "ignore", "cda": "compute" }
-        ]
-      }]
-    }
-    "#;
-
-    let message = RuleContext::from_json_str(json, registry)
-        .unwrap_err()
-        .to_string();
-
-    assert!(
-        message.contains("rule=0"),
-        "must name rule index, got: {message}"
-    );
-    assert!(
-        message.contains("entry=0"),
-        "must name entry index, got: {message}"
-    );
-    assert!(
-        message.contains("compute"),
-        "must name the CDA, got: {message}"
-    );
-    assert!(
-        message.contains("fid-ipv6-hoplimit"),
-        "must name the field identifier, got: {message}"
-    );
-}
-
-/// Asserts that a generic payload length error includes the rule index,
-/// entry index, field identifier, and byte-alignment constraint.
-#[test]
-fn field_error_includes_rule_entry_and_payload_length_constraint() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let json = r#"
-    {
-      "rules": [{
-        "rule_id": 1,
-        "rule_id_length": 4,
-        "fields": [
-          { "field": "fid-payload", "length_bits": 7, "direction": "bi", "target": null, "mo": "ignore", "cda": "value-sent" }
-        ]
-      }]
-    }
-    "#;
-
-    let message = RuleContext::from_json_str(json, registry)
-        .unwrap_err()
-        .to_string();
-
-    assert!(
-        message.contains("rule=0"),
-        "must name rule index, got: {message}"
-    );
-    assert!(
-        message.contains("entry=0"),
-        "must name entry index, got: {message}"
-    );
-    assert!(
-        message.contains("fid-payload length"),
-        "must identify the field constraint, got: {message}"
-    );
-    assert!(
-        message.contains("whole bytes"),
-        "must identify the byte-alignment constraint, got: {message}"
-    );
-}
-
-/// Asserts that an unknown CDA string error message includes the rule index,
-/// entry index, and names the unknown CDA value.
-#[test]
-fn field_error_includes_rule_entry_and_unknown_cda_name() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let json = r#"
-    {
-      "rules": [{
-        "rule_id": 1,
-        "rule_id_length": 4,
-        "fields": [
-          { "field": "fid-ipv6-hoplimit", "length_bits": 8, "direction": "bi", "target": null, "mo": "ignore", "cda": "bogus-cda" }
-        ]
-      }]
-    }
-    "#;
-
-    let message = RuleContext::from_json_str(json, registry)
-        .unwrap_err()
-        .to_string();
-
-    assert!(
-        message.contains("rule=0"),
-        "must name rule index, got: {message}"
-    );
-    assert!(
-        message.contains("entry=0"),
-        "must name entry index, got: {message}"
-    );
-    assert!(
-        message.contains("bogus-cda"),
-        "must name the unknown CDA, got: {message}"
-    );
-}
-
-/// Asserts that an unknown matching operator string error message includes
-/// the rule index, entry index, and names the unknown MO value.
-#[test]
-fn field_error_includes_rule_entry_and_unknown_mo_name() {
-    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
-    let json = r#"
-    {
-      "rules": [{
-        "rule_id": 1,
-        "rule_id_length": 4,
-        "fields": [
-          { "field": "fid-ipv6-hoplimit", "length_bits": 8, "direction": "bi", "target": null, "mo": "bogus-mo", "cda": "value-sent" }
-        ]
-      }]
-    }
-    "#;
-
-    let message = RuleContext::from_json_str(json, registry)
-        .unwrap_err()
-        .to_string();
-
-    assert!(
-        message.contains("rule=0"),
-        "must name rule index, got: {message}"
-    );
-    assert!(
-        message.contains("entry=0"),
-        "must name entry index, got: {message}"
-    );
-    assert!(
-        message.contains("bogus-mo"),
-        "must name the unknown MO, got: {message}"
-    );
 }

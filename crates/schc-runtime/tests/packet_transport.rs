@@ -120,102 +120,92 @@ fn assert_report(
     );
 }
 
-#[test]
-fn device_to_core_management_uplink_preserves_packet_boundary_and_rule_id() {
+fn assert_packet_direction_case(
+    label: &str,
+    outbound_role: NodeRole,
+    packet: Vec<u8>,
+    expected_rule: RuleId,
+) {
     let (device_link_socket, device_link) = bound_socket();
     let (core_link_socket, core_link) = bound_socket();
-    let management = management_packet();
-    let expected = node(NodeRole::Device, context())
-        .outbound(&management)
-        .unwrap();
-    assert_eq!(expected.frame().bit_len() % 8, 4);
-
-    let (device_device, _device_written) = MemoryPacketDevice::with_packet(management.clone());
-    let (core_device, core_written) = MemoryPacketDevice::with_packet(Vec::new());
-    let mut device = transport(
+    let expected = node(outbound_role, context())
+        .outbound(&packet)
+        .unwrap_or_else(|error| panic!("{label}: node compression: {error}"));
+    let (outgoing_device, _outgoing_written) = MemoryPacketDevice::with_packet(packet.clone());
+    let (incoming_device, incoming_written) = MemoryPacketDevice::with_packet(Vec::new());
+    let (device_device, core_device) = match outbound_role {
+        NodeRole::Device => (outgoing_device, incoming_device),
+        NodeRole::Core => (incoming_device, outgoing_device),
+    };
+    let device = transport(
         NodeRole::Device,
         device_device,
         device_link_socket,
         device_link,
         core_link,
     );
-    let mut core = transport(
+    let core = transport(
         NodeRole::Core,
         core_device,
         core_link_socket,
         core_link,
         device_link,
     );
+    let (mut outbound, mut inbound) = match outbound_role {
+        NodeRole::Device => (device, core),
+        NodeRole::Core => (core, device),
+    };
 
-    let core_thread = thread::spawn(move || core.inbound_once());
-    let device_report = device.outbound_once().unwrap();
-    let core_report = core_thread.join().unwrap().unwrap();
+    let inbound_thread = thread::spawn(move || inbound.inbound_once());
+    let outbound_report = outbound
+        .outbound_once()
+        .unwrap_or_else(|error| panic!("{label}: outbound: {error}"));
+    let inbound_report = inbound_thread
+        .join()
+        .unwrap()
+        .unwrap_or_else(|error| panic!("{label}: inbound: {error}"));
 
-    assert_report(
-        device_report,
-        PacketOperation::Outbound,
-        RuleId::new(1, 4),
-        management.len(),
-        expected.frame().bytes().len(),
-    );
-    assert_report(
-        core_report,
-        PacketOperation::Inbound,
-        RuleId::new(1, 4),
-        expected.frame().bytes().len(),
-        management.len(),
+    let expected_frame_bytes = expected.frame().bytes().len();
+    assert_eq!(
+        outbound_report,
+        PacketReport {
+            operation: PacketOperation::Outbound,
+            rule_id: expected_rule,
+            received_bytes: packet.len(),
+            sent_bytes: expected_frame_bytes,
+        },
+        "{label}: outbound report changed"
     );
     assert_eq!(
-        core_written.lock().unwrap().as_slice(),
-        [management].as_slice()
+        inbound_report,
+        PacketReport {
+            operation: PacketOperation::Inbound,
+            rule_id: expected_rule,
+            received_bytes: expected_frame_bytes,
+            sent_bytes: packet.len(),
+        },
+        "{label}: inbound report changed"
+    );
+    assert_eq!(
+        incoming_written.lock().unwrap().as_slice(),
+        [packet].as_slice(),
+        "{label}: packet boundary changed"
     );
 }
 
 #[test]
-fn core_to_device_ordinary_downlink_preserves_packet_boundary_and_rule_id() {
-    let (device_link_socket, device_link) = bound_socket();
-    let (core_link_socket, core_link) = bound_socket();
-    let packet = downlink_packet();
-    let expected = node(NodeRole::Core, context()).outbound(&packet).unwrap();
-
-    let (core_device, _core_written) = MemoryPacketDevice::with_packet(packet.clone());
-    let (device_device, device_written) = MemoryPacketDevice::with_packet(Vec::new());
-    let mut core = transport(
-        NodeRole::Core,
-        core_device,
-        core_link_socket,
-        core_link,
-        device_link,
-    );
-    let mut device = transport(
+fn packet_transport_preserves_both_direction_packet_boundaries_and_rule_ids() {
+    assert_packet_direction_case(
+        "device-to-core management uplink",
         NodeRole::Device,
-        device_device,
-        device_link_socket,
-        device_link,
-        core_link,
+        management_packet(),
+        RuleId::new(1, 4),
     );
-
-    let device_thread = thread::spawn(move || device.inbound_once());
-    let core_report = core.outbound_once().unwrap();
-    let device_report = device_thread.join().unwrap().unwrap();
-
-    assert_report(
-        core_report,
-        PacketOperation::Outbound,
+    assert_packet_direction_case(
+        "core-to-device ordinary downlink",
+        NodeRole::Core,
+        downlink_packet(),
         RuleId::new(2, 4),
-        packet.len(),
-        expected.frame().bytes().len(),
-    );
-    assert_report(
-        device_report,
-        PacketOperation::Inbound,
-        RuleId::new(2, 4),
-        expected.frame().bytes().len(),
-        packet.len(),
-    );
-    assert_eq!(
-        device_written.lock().unwrap().as_slice(),
-        [packet].as_slice()
     );
 }
 
@@ -266,29 +256,32 @@ fn unexpected_link_peer_is_rejected_before_decompression() {
     assert!(written.lock().unwrap().is_empty());
 }
 
-fn assert_invalid_ipv6_ingress(packet: Vec<u8>) {
+fn assert_invalid_ipv6_ingress(label: &str, packet: Vec<u8>) {
     let (link_socket, _link_bind) = bound_socket();
     let (_peer_socket, link_peer) = bound_socket();
     let link_bind = link_socket.local_addr().unwrap();
     let device = MemoryPacketDevice::with_read_result(Ok(packet));
     let mut transport = transport(NodeRole::Device, device, link_socket, link_bind, link_peer);
 
-    let error = transport.outbound_once().unwrap_err();
-    assert!(matches!(error, PacketTransportError::InvalidIpv6(_)));
+    let error = match transport.outbound_once() {
+        Ok(_) => panic!("{label}: malformed IPv6 packet unexpectedly succeeded"),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(error, PacketTransportError::InvalidIpv6(_)),
+        "{label}: malformed IPv6 packet must be rejected, got {error:?}"
+    );
 }
 
 #[test]
-fn truncated_declared_ipv6_payload_is_rejected_at_packet_device_boundary() {
-    let mut packet = support::packet();
-    packet.truncate(packet.len() - 1);
-    assert_invalid_ipv6_ingress(packet);
-}
+fn malformed_ipv6_packets_are_rejected_at_packet_device_boundary() {
+    let mut truncated = support::packet();
+    truncated.truncate(truncated.len() - 1);
+    assert_invalid_ipv6_ingress("truncated declared payload", truncated);
 
-#[test]
-fn trailing_ipv6_bytes_are_rejected_at_packet_device_boundary() {
-    let mut packet = support::packet();
-    packet.push(0xaa);
-    assert_invalid_ipv6_ingress(packet);
+    let mut trailing = support::packet();
+    trailing.push(0xaa);
+    assert_invalid_ipv6_ingress("trailing bytes", trailing);
 }
 
 #[test]

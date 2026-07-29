@@ -52,7 +52,7 @@ fn loads_ietf_schc_sid_file_shape() {
 /// A JSON rule that uses the IETF SCHC `ICMPv6` identifier field loads into the
 /// corresponding typed compression-core field.
 #[test]
-fn json_rule_loads_ietf_schc_sid_icmpv6_identifier() {
+fn json_and_cbor_rules_load_ietf_schc_sid_icmpv6_identifier() {
     let registry = SidRegistry::load_path(ietf_schc_sid_fixture()).unwrap();
     let json = r#"
     {
@@ -68,15 +68,23 @@ fn json_rule_loads_ietf_schc_sid_icmpv6_identifier() {
 
     let context = RuleContext::from_json_str(json, registry).unwrap();
     let field = &context.rules().rules()[0].fields()[0];
-    assert_eq!(field.field, FieldRef::Icmpv6("fid-icmpv6-identifier"));
-    assert_eq!(field.length, FieldLength::FixedBits(16));
-    assert_eq!(field.action, Cda::ValueSent);
+    assert_eq!(
+        field.field,
+        FieldRef::Icmpv6("fid-icmpv6-identifier"),
+        "JSON: field identity changed"
+    );
+    assert_eq!(
+        field.length,
+        FieldLength::FixedBits(16),
+        "JSON: field length changed"
+    );
+    assert_eq!(field.action, Cda::ValueSent, "JSON: CDA changed");
+
+    assert_cbor_rule_loads_ietf_schc_sid_icmpv6_identifier();
 }
 
-/// A CORECONF CBOR rule that uses the IETF SCHC `ICMPv6` identifier field loads
-/// into the corresponding typed compression-core field.
-#[test]
-fn cbor_rule_loads_ietf_schc_sid_icmpv6_identifier() {
+/// The CBOR half of the JSON/CBOR SID loading parity case.
+fn assert_cbor_rule_loads_ietf_schc_sid_icmpv6_identifier() {
     let registry = SidRegistry::load_path(ietf_schc_sid_fixture()).unwrap();
     // The canonical field SID resolves to `fid-icmpv6-identifier`.
     let root = map(vec![(
@@ -107,9 +115,17 @@ fn cbor_rule_loads_ietf_schc_sid_icmpv6_identifier() {
 
     let context = RuleContext::from_cbor_slice(&cbor, registry).unwrap();
     let field = &context.rules().rules()[0].fields()[0];
-    assert_eq!(field.field, FieldRef::Icmpv6("fid-icmpv6-identifier"));
-    assert_eq!(field.length, FieldLength::FixedBits(16));
-    assert_eq!(field.action, Cda::ValueSent);
+    assert_eq!(
+        field.field,
+        FieldRef::Icmpv6("fid-icmpv6-identifier"),
+        "CBOR: field identity changed"
+    );
+    assert_eq!(
+        field.length,
+        FieldLength::FixedBits(16),
+        "CBOR: field length changed"
+    );
+    assert_eq!(field.action, Cda::ValueSent, "CBOR: CDA changed");
 }
 
 /// A CORECONF CBOR rule that applies `cda-appiid` to the wrong field must fail

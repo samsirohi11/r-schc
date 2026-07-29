@@ -1273,122 +1273,115 @@ mod tests {
         assert!(matches!(error, crate::SchcError::Packet { .. }));
     }
 
-    #[test]
-    fn lsb_writes_only_low_bits_after_msb_match() {
-        let field = FieldValue::from_u64(0b1010_1111, 8).unwrap();
-        let branch = branch(
-            MatchingOperator::Msb(4),
-            TargetValue::Bytes(vec![0b1010_0000]),
-            Cda::Lsb,
-        );
-        let result = matches_branch(&field, &branch).unwrap().unwrap();
+    fn assert_lsb_residue_case(
+        label: &str,
+        field: &FieldValue,
+        branch: &Branch,
+        expected_bit_len: usize,
+        expected_bytes: &[u8],
+    ) {
+        let result = matches_branch(field, branch)
+            .unwrap_or_else(|error| panic!("{label}: matching failed: {error}"))
+            .unwrap_or_else(|| panic!("{label}: matching unexpectedly failed"));
         let mut writer = BitWriter::new();
 
-        write_residue(&mut writer, &field, &branch, &result).unwrap();
+        write_residue(&mut writer, field, branch, &result)
+            .unwrap_or_else(|error| panic!("{label}: residue writing failed: {error}"));
 
-        assert_eq!(writer.bit_len(), 4);
-        assert_eq!(writer.to_vec(), vec![0b1111_0000]);
+        assert_eq!(
+            writer.bit_len(),
+            expected_bit_len,
+            "{label}: meaningful residue length changed"
+        );
+        assert_eq!(
+            writer.to_vec(),
+            expected_bytes,
+            "{label}: residue bytes changed"
+        );
     }
 
     #[test]
-    fn lsb_writes_low_bits_for_values_wider_than_u64() {
-        let field =
-            FieldValue::from_bytes(vec![0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0x99], 72).unwrap();
-        let branch = branch(
-            MatchingOperator::Msb(64),
-            TargetValue::Bytes(vec![0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0]),
-            Cda::Lsb,
+    fn lsb_writes_all_supported_width_and_boundary_cases() {
+        assert_lsb_residue_case(
+            "8-bit field with 4-bit MSB",
+            &FieldValue::from_u64(0b1010_1111, 8).unwrap(),
+            &branch(
+                MatchingOperator::Msb(4),
+                TargetValue::Bytes(vec![0b1010_0000]),
+                Cda::Lsb,
+            ),
+            4,
+            &[0b1111_0000],
         );
-        let result = matches_branch(&field, &branch).unwrap().unwrap();
-        let mut writer = BitWriter::new();
-
-        write_residue(&mut writer, &field, &branch, &result).unwrap();
-
-        assert_eq!(writer.bit_len(), 8);
-        assert_eq!(writer.to_vec(), vec![0x99]);
-    }
-
-    #[test]
-    fn lsb_writes_65_bit_suffix_without_narrowing() {
-        let field = FieldValue::from_bytes(
-            vec![
-                0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44,
-            ],
+        assert_lsb_residue_case(
+            "72-bit field with 64-bit MSB",
+            &FieldValue::from_bytes(vec![0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0x99], 72).unwrap(),
+            &branch(
+                MatchingOperator::Msb(64),
+                TargetValue::Bytes(vec![0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0]),
+                Cda::Lsb,
+            ),
+            8,
+            &[0x99],
+        );
+        assert_lsb_residue_case(
+            "96-bit field with 31-bit MSB",
+            &FieldValue::from_bytes(
+                vec![
+                    0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44,
+                ],
+                96,
+            )
+            .unwrap(),
+            &branch_with_length(
+                96,
+                MatchingOperator::Msb(31),
+                TargetValue::Bytes(vec![0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0, 0, 0, 0, 0]),
+                Cda::Lsb,
+            ),
+            65,
+            &[0x4d, 0x5e, 0x6f, 0x78, 0x08, 0x91, 0x19, 0xa2, 0x00],
+        );
+        assert_lsb_residue_case(
+            "128-bit field with 32-bit MSB",
+            &FieldValue::from_bytes(
+                vec![
+                    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89,
+                    0xab, 0xcd, 0xef,
+                ],
+                128,
+            )
+            .unwrap(),
+            &branch_with_length(
+                128,
+                MatchingOperator::Msb(32),
+                TargetValue::Bytes(vec![
+                    0x01, 0x23, 0x45, 0x67, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                ]),
+                Cda::Lsb,
+            ),
             96,
-        )
-        .unwrap();
-        let branch = branch_with_length(
-            96,
-            MatchingOperator::Msb(31),
-            TargetValue::Bytes(vec![0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0, 0, 0, 0, 0]),
-            Cda::Lsb,
-        );
-        let result = matches_branch(&field, &branch).unwrap().unwrap();
-        let mut writer = BitWriter::new();
-
-        write_residue(&mut writer, &field, &branch, &result).unwrap();
-
-        assert_eq!(writer.bit_len(), 65);
-        assert_eq!(
-            writer.to_vec(),
-            vec![0x4d, 0x5e, 0x6f, 0x78, 0x08, 0x91, 0x19, 0xa2, 0x00]
-        );
-    }
-
-    #[test]
-    fn lsb_writes_96_bit_suffix_without_narrowing() {
-        let field = FieldValue::from_bytes(
-            vec![
-                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
-                0xcd, 0xef,
+            &[
+                0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
             ],
-            128,
-        )
-        .unwrap();
-        let branch = branch_with_length(
-            128,
-            MatchingOperator::Msb(32),
-            TargetValue::Bytes(vec![
-                0x01, 0x23, 0x45, 0x67, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            ]),
-            Cda::Lsb,
         );
-        let result = matches_branch(&field, &branch).unwrap().unwrap();
-        let mut writer = BitWriter::new();
-
-        write_residue(&mut writer, &field, &branch, &result).unwrap();
-
-        assert_eq!(writer.bit_len(), 96);
-        assert_eq!(
-            writer.to_vec(),
-            vec![0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]
-        );
-    }
-
-    #[test]
-    fn lsb_writes_suffix_across_non_byte_aligned_field_boundary() {
-        let field = FieldValue::from_bytes(
-            vec![
-                0xa5, 0xc3, 0xf0, 0x96, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x08,
-            ],
-            101,
-        )
-        .unwrap();
-        let branch = branch_with_length(
-            101,
-            MatchingOperator::Msb(36),
-            TargetValue::Bytes(vec![0xa5, 0xc3, 0xf0, 0x96, 0x80, 0, 0, 0, 0, 0, 0, 0, 0]),
-            Cda::Lsb,
-        );
-        let result = matches_branch(&field, &branch).unwrap().unwrap();
-        let mut writer = BitWriter::new();
-
-        write_residue(&mut writer, &field, &branch, &result).unwrap();
-
-        assert_eq!(writer.bit_len(), 65);
-        assert_eq!(
-            writer.to_vec(),
-            vec![0x87, 0x76, 0x65, 0x54, 0x43, 0x32, 0x21, 0x10, 0x80]
+        assert_lsb_residue_case(
+            "101-bit field with non-byte-aligned boundary",
+            &FieldValue::from_bytes(
+                vec![
+                    0xa5, 0xc3, 0xf0, 0x96, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x08,
+                ],
+                101,
+            )
+            .unwrap(),
+            &branch_with_length(
+                101,
+                MatchingOperator::Msb(36),
+                TargetValue::Bytes(vec![0xa5, 0xc3, 0xf0, 0x96, 0x80, 0, 0, 0, 0, 0, 0, 0, 0]),
+                Cda::Lsb,
+            ),
+            65,
+            &[0x87, 0x76, 0x65, 0x54, 0x43, 0x32, 0x21, 0x10, 0x80],
         );
     }
 }

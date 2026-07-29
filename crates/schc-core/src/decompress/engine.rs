@@ -607,7 +607,6 @@ fn decode_no_compression_payload(reader: &mut BitReader<'_>) -> Result<Vec<u8>> 
 mod tests {
     use super::{decode_lsb, select_rule, unique_padding_bit_length};
     use crate::bit::BitReader;
-    use crate::packet::checksum::transport_checksum;
     use crate::rule::FieldRule;
     use crate::{
         Cda, DirectionSelector, FieldLength, FieldRef, MatchingOperator, Rule, RuleId, RuleSet,
@@ -650,89 +649,80 @@ mod tests {
         assert_eq!(reader.position(), 2);
     }
 
-    #[test]
-    fn lsb_reconstructs_values_wider_than_u64() {
-        let field = lsb_field(72, 64, vec![0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0]);
-        let mut reader = BitReader::new(&[0x99]);
-
-        let value = decode_lsb(&field, 72, &mut reader).unwrap();
-
-        assert_eq!(value.bytes(), &[0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0x99]);
-        assert_eq!(value.bit_len(), 72);
-    }
-
-    #[test]
-    fn lsb_reconstructs_65_bit_suffix_without_narrowing() {
-        let field = lsb_field(96, 31, vec![0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut reader = BitReader::new(&[0x4d, 0x5e, 0x6f, 0x78, 0x08, 0x91, 0x19, 0xa2, 0]);
-
-        let value = decode_lsb(&field, 96, &mut reader).unwrap();
-
+    fn assert_lsb_decode_case(
+        label: &str,
+        field: &FieldRule,
+        field_length: usize,
+        residue: &[u8],
+        expected_bytes: &[u8],
+        expected_bit_len: usize,
+    ) {
+        let mut reader = BitReader::new(residue);
+        let value = decode_lsb(field, field_length, &mut reader)
+            .unwrap_or_else(|error| panic!("{label}: LSB reconstruction failed: {error}"));
         assert_eq!(
             value.bytes(),
-            &[0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44]
+            expected_bytes,
+            "{label}: reconstructed bytes changed"
         );
-        assert_eq!(value.bit_len(), 96);
+        assert_eq!(
+            value.bit_len(),
+            expected_bit_len,
+            "{label}: reconstructed bit length changed"
+        );
     }
 
     #[test]
-    fn lsb_reconstructs_96_bit_suffix_without_narrowing() {
-        let field = lsb_field(
+    fn lsb_reconstructs_all_supported_width_and_boundary_cases() {
+        assert_lsb_decode_case(
+            "72-bit field with 64-bit MSB",
+            &lsb_field(72, 64, vec![0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0]),
+            72,
+            &[0x99],
+            &[0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0x99],
+            72,
+        );
+        assert_lsb_decode_case(
+            "96-bit field with 31-bit MSB",
+            &lsb_field(96, 31, vec![0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0, 0, 0, 0, 0]),
+            96,
+            &[0x4d, 0x5e, 0x6f, 0x78, 0x08, 0x91, 0x19, 0xa2, 0],
+            &[
+                0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44,
+            ],
+            96,
+        );
+        assert_lsb_decode_case(
+            "128-bit field with 32-bit MSB",
+            &lsb_field(
+                128,
+                32,
+                vec![0x01, 0x23, 0x45, 0x67, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            ),
             128,
-            32,
-            vec![0x01, 0x23, 0x45, 0x67, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-        );
-        let mut reader = BitReader::new(&[
-            0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
-        ]);
-
-        let value = decode_lsb(&field, 128, &mut reader).unwrap();
-
-        assert_eq!(
-            value.bytes(),
+            &[
+                0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+            ],
             &[
                 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
-                0xcd, 0xef
-            ]
+                0xcd, 0xef,
+            ],
+            128,
         );
-        assert_eq!(value.bit_len(), 128);
-    }
-
-    #[test]
-    fn lsb_reconstructs_suffix_across_non_byte_aligned_field_boundary() {
-        let field = lsb_field(
+        assert_lsb_decode_case(
+            "101-bit field with non-byte-aligned boundary",
+            &lsb_field(
+                101,
+                36,
+                vec![0xa5, 0xc3, 0xf0, 0x96, 0x80, 0, 0, 0, 0, 0, 0, 0, 0],
+            ),
             101,
-            36,
-            vec![0xa5, 0xc3, 0xf0, 0x96, 0x80, 0, 0, 0, 0, 0, 0, 0, 0],
+            &[0x87, 0x76, 0x65, 0x54, 0x43, 0x32, 0x21, 0x10, 0x80],
+            &[
+                0xa5, 0xc3, 0xf0, 0x96, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x08,
+            ],
+            101,
         );
-        let mut reader = BitReader::new(&[0x87, 0x76, 0x65, 0x54, 0x43, 0x32, 0x21, 0x10, 0x80]);
-
-        let value = decode_lsb(&field, 101, &mut reader).unwrap();
-
-        assert_eq!(
-            value.bytes(),
-            &[0xa5, 0xc3, 0xf0, 0x96, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x08]
-        );
-        assert_eq!(value.bit_len(), 101);
-    }
-
-    #[test]
-    fn udp_checksum_matches_roundtrip_fixture() {
-        let source = [
-            0x20, 0x01, 0x0d, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x01,
-        ];
-        let destination = [
-            0x20, 0x01, 0x0d, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x02,
-        ];
-        let udp = [
-            0x16, 0x33, 0x16, 0x33, 0x00, 0x0c, 0x00, 0x00, 0x40, 0x01, 0x00, 0x2a,
-        ];
-
-        let checksum = transport_checksum(&source, &destination, 17, &udp);
-
-        assert_eq!(checksum, 0x37d0);
     }
 
     #[test]

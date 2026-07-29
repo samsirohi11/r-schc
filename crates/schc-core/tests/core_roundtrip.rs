@@ -105,33 +105,44 @@ fn compression_with_no_compression_fallback_context() -> RuleContext {
 }
 
 #[test]
-fn no_compression_byte_aligned_emits_rule_id_then_packet() {
-    let context = no_compression_byte_aligned_context();
-    let compressor = Compressor::new(context).unwrap();
+fn no_compression_byte_and_non_byte_aligned_cases_round_trip_exactly() {
     let packet = coap_get_packet();
-
-    let compressed = compressor.compress(Direction::Up, &packet).unwrap();
-
-    let expected = expected_no_compression(66, 8, &packet);
-    assert_eq!(compressed.bytes(), expected);
-    assert_eq!(compressed.bit_len(), 8 + packet.len() * 8);
-}
-
-#[test]
-fn no_compression_byte_aligned_round_trip_restores_packet() {
-    let context = no_compression_byte_aligned_context();
-    let packet = coap_get_packet();
-
-    let compressed = Compressor::new(context.clone())
-        .unwrap()
-        .compress(Direction::Up, &packet)
-        .unwrap();
-    let restored = Decompressor::new(context)
-        .unwrap()
-        .decompress(Position::Core, compressed.bytes())
-        .unwrap();
-
-    assert_eq!(restored, packet);
+    let cases = [
+        (
+            "byte-aligned rule ID",
+            no_compression_byte_aligned_context(),
+            66,
+            8,
+        ),
+        (
+            "non-byte-aligned rule ID",
+            no_compression_non_byte_aligned_context(),
+            3,
+            4,
+        ),
+    ];
+    for (label, context, rule_id, rule_id_bits) in cases {
+        let compressed = Compressor::new(context.clone())
+            .unwrap_or_else(|error| panic!("{label}: compressor: {error}"))
+            .compress(Direction::Up, &packet)
+            .unwrap_or_else(|error| panic!("{label}: compression: {error}"));
+        let expected = expected_no_compression(rule_id, rule_id_bits, &packet);
+        assert_eq!(
+            compressed.bytes(),
+            expected,
+            "{label}: compressed bytes changed"
+        );
+        assert_eq!(
+            compressed.bit_len(),
+            rule_id_bits + packet.len() * 8,
+            "{label}: meaningful bit length changed"
+        );
+        let restored = Decompressor::new(context)
+            .unwrap_or_else(|error| panic!("{label}: decompressor: {error}"))
+            .decompress(Position::Core, compressed.bytes())
+            .unwrap_or_else(|error| panic!("{label}: decompression: {error}"));
+        assert_eq!(restored, packet, "{label}: reconstructed packet changed");
+    }
 }
 
 #[test]
@@ -150,36 +161,6 @@ fn empty_compression_rule_round_trip_carries_complete_packet() {
 
     assert_eq!(compressed.rule_id(), schc_core::RuleId::new(16, 8));
     assert_eq!(compressed.bytes(), expected_no_compression(16, 8, &packet));
-    assert_eq!(restored, packet);
-}
-
-#[test]
-fn no_compression_non_byte_aligned_emits_bit_packed_rule_id_and_packet() {
-    let context = no_compression_non_byte_aligned_context();
-    let compressor = Compressor::new(context).unwrap();
-    let packet = coap_get_packet();
-
-    let compressed = compressor.compress(Direction::Up, &packet).unwrap();
-
-    let expected = expected_no_compression(3, 4, &packet);
-    assert_eq!(compressed.bytes(), expected);
-    assert_eq!(compressed.bit_len(), 4 + packet.len() * 8);
-}
-
-#[test]
-fn no_compression_non_byte_aligned_round_trip_restores_packet() {
-    let context = no_compression_non_byte_aligned_context();
-    let packet = coap_get_packet();
-
-    let compressed = Compressor::new(context.clone())
-        .unwrap()
-        .compress(Direction::Up, &packet)
-        .unwrap();
-    let restored = Decompressor::new(context)
-        .unwrap()
-        .decompress(Position::Core, compressed.bytes())
-        .unwrap();
-
     assert_eq!(restored, packet);
 }
 
@@ -274,19 +255,24 @@ fn exact_bit_api_rejects_sub_byte_padding_inside_meaningful_boundary() {
 }
 
 #[test]
-fn no_compression_decompression_rejects_nonzero_padding() {
+fn nonzero_padding_is_typed_and_identifies_padding() {
     let context = no_compression_non_byte_aligned_context();
     let decompressor = Decompressor::new(context).unwrap();
 
     // A 4-bit rule ID followed by four nonzero padding bits, with no packet
     // bytes. The nonzero padding must be rejected.
-    let datagram = [0x3f];
-
     let error = decompressor
-        .decompress(Position::Core, &datagram)
+        .decompress(Position::Core, &[0x3f])
         .unwrap_err();
-
-    assert!(matches!(error, SchcError::InvalidResidue(_)));
+    assert!(
+        matches!(error, SchcError::InvalidResidue(_)),
+        "non-zero padding must return InvalidResidue"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("padding"),
+        "non-zero padding error must identify padding, got: {message}"
+    );
 }
 
 fn sid_fixture() -> &'static str {
@@ -468,75 +454,70 @@ fn direction_split_downlink_packet() -> Vec<u8> {
 }
 
 #[test]
-fn direction_split_uplink_selects_uplink_rule() {
-    let context = direction_split_context();
-    let compressor = Compressor::new(context.clone()).unwrap();
-
-    let compressed = compressor
-        .compress(Direction::Up, &direction_split_uplink_packet())
-        .unwrap();
-
-    // The first nibble is the 4-bit rule ID. Uplink must select rule 1.
-    assert_eq!(compressed.bytes()[0] >> 4, 1);
-
-    let restored = Decompressor::new(context)
-        .unwrap()
-        .decompress(Position::Core, compressed.bytes())
-        .unwrap();
-    assert_eq!(restored, direction_split_uplink_packet());
+fn direction_split_selects_and_rejects_directional_rules() {
+    let cases = [
+        (
+            "uplink selects rule 1",
+            Direction::Up,
+            Position::Core,
+            direction_split_uplink_packet(),
+            Some(1),
+        ),
+        (
+            "downlink selects rule 2",
+            Direction::Down,
+            Position::Device,
+            direction_split_downlink_packet(),
+            Some(2),
+        ),
+        (
+            "downlink packet rejected in uplink direction",
+            Direction::Up,
+            Position::Core,
+            direction_split_downlink_packet(),
+            None,
+        ),
+        (
+            "uplink packet rejected in downlink direction",
+            Direction::Down,
+            Position::Device,
+            direction_split_uplink_packet(),
+            None,
+        ),
+    ];
+    for (label, direction, position, packet, expected_rule) in cases {
+        let context = direction_split_context();
+        let compressor = Compressor::new(context.clone())
+            .unwrap_or_else(|error| panic!("{label}: compressor: {error}"));
+        if let Some(rule_id) = expected_rule {
+            let compressed = compressor
+                .compress(direction, &packet)
+                .unwrap_or_else(|error| panic!("{label}: compression: {error}"));
+            assert_eq!(
+                compressed.bytes()[0] >> 4,
+                rule_id,
+                "{label}: selected RuleID changed"
+            );
+            let restored = Decompressor::new(context)
+                .unwrap_or_else(|error| panic!("{label}: decompressor: {error}"))
+                .decompress(position, compressed.bytes())
+                .unwrap_or_else(|error| panic!("{label}: decompression: {error}"));
+            assert_eq!(restored, packet, "{label}: reconstructed packet changed");
+        } else {
+            let error = match compressor.compress(direction, &packet) {
+                Ok(_) => panic!("{label}: directional mismatch unexpectedly compressed"),
+                Err(error) => error,
+            };
+            assert!(
+                matches!(error, SchcError::NoMatchingRule),
+                "{label}: expected NoMatchingRule, got {error:?}"
+            );
+        }
+    }
 }
 
 #[test]
-fn direction_split_downlink_selects_downlink_rule() {
-    let context = direction_split_context();
-    let compressor = Compressor::new(context.clone()).unwrap();
-
-    let compressed = compressor
-        .compress(Direction::Down, &direction_split_downlink_packet())
-        .unwrap();
-
-    // The first nibble is the 4-bit rule ID. Downlink must select rule 2.
-    assert_eq!(compressed.bytes()[0] >> 4, 2);
-
-    let restored = Decompressor::new(context)
-        .unwrap()
-        .decompress(Position::Device, compressed.bytes())
-        .unwrap();
-    assert_eq!(restored, direction_split_downlink_packet());
-}
-
-#[test]
-fn direction_split_uplink_packet_does_not_match_downlink_rule() {
-    let context = direction_split_context();
-    let compressor = Compressor::new(context).unwrap();
-
-    // The downlink packet must not compress in the uplink direction: the
-    // downlink-only UDP port branches are skipped for Direction::Up, and the
-    // uplink-only branches do not match the swapped addresses.
-    let error = compressor
-        .compress(Direction::Up, &direction_split_downlink_packet())
-        .unwrap_err();
-
-    assert!(matches!(error, SchcError::NoMatchingRule));
-}
-
-#[test]
-fn direction_split_downlink_packet_does_not_match_uplink_rule() {
-    let context = direction_split_context();
-    let compressor = Compressor::new(context).unwrap();
-
-    // The uplink packet must not compress in the downlink direction: the
-    // uplink-only UDP port branches are skipped for Direction::Down, and the
-    // downlink-only branches do not match the swapped addresses.
-    let error = compressor
-        .compress(Direction::Down, &direction_split_uplink_packet())
-        .unwrap_err();
-
-    assert!(matches!(error, SchcError::NoMatchingRule));
-}
-
-#[test]
-fn fragmentation_rule_remains_unsupported_for_compression() {
+fn fragmentation_is_rejected_with_typed_errors_and_diagnostics() {
     let registry = SidRegistry::default();
     let json = r#"
     {
@@ -549,110 +530,51 @@ fn fragmentation_rule_remains_unsupported_for_compression() {
     }
     "#;
     let context = RuleContext::from_json_str(json, registry).unwrap();
-    let compressor = Compressor::new(context).unwrap();
 
-    let error = compressor
+    let compression_error = Compressor::new(context.clone())
+        .unwrap()
         .compress(Direction::Up, &coap_get_packet())
         .unwrap_err();
+    assert!(
+        matches!(
+            &compression_error,
+            SchcError::UnsupportedRuleNature {
+                nature: "fragmentation"
+            }
+        ),
+        "compression must reject fragmentation with its typed error"
+    );
+    let compression_message = compression_error.to_string();
+    assert!(
+        compression_message.contains("fragmentation"),
+        "compression error must identify the nature, got: {compression_message}"
+    );
+    assert!(
+        compression_message.contains("unsupported rule nature"),
+        "compression error must identify the operation, got: {compression_message}"
+    );
 
-    assert!(matches!(
-        error,
-        SchcError::UnsupportedRuleNature {
-            nature: "fragmentation"
-        }
-    ));
-}
-
-#[test]
-fn fragmentation_rule_remains_unsupported_for_decompression() {
-    let registry = SidRegistry::default();
-    let json = r#"
-    {
-      "rules": [{
-        "rule_id": 1,
-        "rule_id_length": 8,
-        "nature": "fragmentation",
-        "fields": []
-      }]
-    }
-    "#;
-    let context = RuleContext::from_json_str(json, registry).unwrap();
-    let decompressor = Decompressor::new(context).unwrap();
-
-    let error = decompressor
+    let decompression_error = Decompressor::new(context)
+        .unwrap()
         .decompress(Position::Core, &[0x01])
         .unwrap_err();
-
-    assert!(matches!(
-        error,
-        SchcError::UnsupportedRuleNature {
-            nature: "fragmentation"
-        }
-    ));
-}
-
-/// Asserts that the unsupported-fragmentation error display text identifies
-/// the rule nature as fragmentation for both compression and decompression.
-#[test]
-fn fragmentation_unsupported_error_identifies_nature() {
-    let registry = SidRegistry::default();
-    let json = r#"
-    {
-      "rules": [{
-        "rule_id": 1,
-        "rule_id_length": 8,
-        "nature": "fragmentation",
-        "fields": []
-      }]
-    }
-    "#;
-    let context = RuleContext::from_json_str(json, registry).unwrap();
-
-    let compress_message = Compressor::new(context.clone())
-        .unwrap()
-        .compress(Direction::Up, &coap_get_packet())
-        .unwrap_err()
-        .to_string();
     assert!(
-        compress_message.contains("fragmentation"),
-        "compression error must identify the nature, got: {compress_message}"
+        matches!(
+            &decompression_error,
+            SchcError::UnsupportedRuleNature {
+                nature: "fragmentation"
+            }
+        ),
+        "decompression must reject fragmentation with its typed error"
+    );
+    let decompression_message = decompression_error.to_string();
+    assert!(
+        decompression_message.contains("fragmentation"),
+        "decompression error must identify the nature, got: {decompression_message}"
     );
     assert!(
-        compress_message.contains("unsupported rule nature"),
-        "compression error must identify the operation, got: {compress_message}"
-    );
-
-    let decompress_message = Decompressor::new(context)
-        .unwrap()
-        .decompress(Position::Core, &[0x01])
-        .unwrap_err()
-        .to_string();
-    assert!(
-        decompress_message.contains("fragmentation"),
-        "decompression error must identify the nature, got: {decompress_message}"
-    );
-    assert!(
-        decompress_message.contains("unsupported rule nature"),
-        "decompression error must identify the operation, got: {decompress_message}"
-    );
-}
-
-/// Asserts that a non-zero sub-byte padding error message identifies the
-/// padding operation rather than a generic residue failure.
-#[test]
-fn nonzero_padding_error_identifies_padding() {
-    let context = no_compression_non_byte_aligned_context();
-    let decompressor = Decompressor::new(context).unwrap();
-
-    // 4-bit rule ID (0011) followed by four nonzero padding bits (1111).
-    let message = decompressor
-        .decompress(Position::Core, &[0x3f])
-        .unwrap_err()
-        .to_string();
-
-    assert!(
-        message.contains("padding"),
-        "error must identify the padding operation, got: {message}"
+        decompression_message.contains("unsupported rule nature"),
+        "decompression error must identify the operation, got: {decompression_message}"
     );
 }
 

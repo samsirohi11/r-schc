@@ -13,6 +13,7 @@ struct Corpus {
 #[derive(Debug, Deserialize)]
 struct Vector {
     name: String,
+    rule_id: u64,
     packet_hex: String,
     compressed_hex: String,
     bit_len: usize,
@@ -112,14 +113,38 @@ fn canonical_corpus_runs_through_runtime_encode_and_decode() {
         let packet_flow = flow(&vector.direction);
         let (encode_role, decode_role) = endpoints(vector, packet_flow);
         let encoded = runtime
-            .encode(&device, encode_role, packet_flow, &packet)
+            .encode_detailed(&device, encode_role, packet_flow, &packet)
             .unwrap_or_else(|error| panic!("{} encode failed: {error}", vector.name));
-        assert_eq!(encoded, expected, "{} encoded frame changed", vector.name);
+        assert_eq!(
+            encoded.frame(),
+            &expected,
+            "{} encoded frame changed",
+            vector.name
+        );
+        assert_eq!(
+            encoded.frame().bit_len(),
+            vector.bit_len,
+            "{} meaningful bit length changed",
+            vector.name
+        );
+        assert_eq!(
+            encoded.rule_id().value(),
+            vector.rule_id,
+            "{} encoded RuleID changed",
+            vector.name
+        );
         let decoded = runtime
-            .decode(&device, decode_role, packet_flow, &encoded)
+            .decode_detailed(&device, decode_role, packet_flow, encoded.frame())
             .unwrap_or_else(|error| panic!("{} decode failed: {error}", vector.name));
         assert_eq!(
-            decoded, packet,
+            decoded.rule_id().value(),
+            vector.rule_id,
+            "{} decoded RuleID changed",
+            vector.name
+        );
+        assert_eq!(
+            decoded.packet(),
+            packet.as_slice(),
             "{} reconstructed packet changed",
             vector.name
         );

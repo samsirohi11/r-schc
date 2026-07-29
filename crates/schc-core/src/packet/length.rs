@@ -101,81 +101,82 @@ mod tests {
     use crate::rule::FieldRef;
 
     #[test]
-    fn resolves_token_length_from_tkl_bytes() {
-        let mut resolver = LengthResolver::default();
-        resolver.set_token_length(2);
+    fn resolves_all_supported_field_length_sources() {
+        let mut token_resolver = LengthResolver::default();
+        token_resolver.set_token_length(2);
+        let cases = [
+            (
+                "token length",
+                token_resolver
+                    .resolve(&FieldLength::TokenLength, &FieldStore::default())
+                    .unwrap(),
+                16,
+            ),
+            (
+                "fixed bits",
+                LengthResolver::default()
+                    .resolve(&FieldLength::FixedBits(12), &FieldStore::default())
+                    .unwrap(),
+                12,
+            ),
+        ];
+        for (label, actual, expected) in cases {
+            assert_eq!(actual, expected, "{label}: resolved length changed");
+        }
 
-        assert_eq!(
-            resolver
-                .resolve(&FieldLength::TokenLength, &FieldStore::default())
-                .unwrap(),
-            16
-        );
-    }
-
-    #[test]
-    fn resolves_fixed_bit_lengths() {
-        assert_eq!(
-            LengthResolver::default()
-                .resolve(&FieldLength::FixedBits(12), &FieldStore::default())
-                .unwrap(),
-            12
-        );
-    }
-
-    #[test]
-    fn resolves_previous_field_length_in_bytes() {
-        let mut store = FieldStore::default();
-        store.insert(
+        let mut byte_store = FieldStore::default();
+        byte_store.insert(
             FieldKey::new(FieldRef::Coap("fid-coap-option-length"), 1, 7),
             FieldValue::from_u64(4, 8).unwrap(),
         );
-
-        let length = FieldLength::FromPreviousField {
+        let byte_length = FieldLength::FromPreviousField {
             entry_index: 7,
             unit: LengthUnit::Bytes,
         };
-
         assert_eq!(
-            LengthResolver::default().resolve(&length, &store).unwrap(),
-            32
+            LengthResolver::default()
+                .resolve(&byte_length, &byte_store)
+                .unwrap(),
+            32,
+            "previous-field byte length: resolved length changed"
         );
-    }
 
-    #[test]
-    fn resolves_previous_field_length_in_bits() {
-        let mut store = FieldStore::default();
-        store.insert(
+        let mut bit_store = FieldStore::default();
+        bit_store.insert(
             FieldKey::new(FieldRef::Coap("fid-coap-option-length"), 1, 7),
             FieldValue::from_u64(13, 8).unwrap(),
         );
-
-        let length = FieldLength::FromPreviousField {
+        let bit_length = FieldLength::FromPreviousField {
             entry_index: 7,
             unit: LengthUnit::Bits,
         };
-
         assert_eq!(
-            LengthResolver::default().resolve(&length, &store).unwrap(),
-            13
+            LengthResolver::default()
+                .resolve(&bit_length, &bit_store)
+                .unwrap(),
+            13,
+            "previous-field bit length: resolved length changed"
         );
     }
 
     #[test]
-    fn rejects_variable_lengths_at_resolve_time() {
-        assert!(LengthResolver::default()
-            .resolve(&FieldLength::VariableBytes, &FieldStore::default())
-            .is_err());
-        assert!(LengthResolver::default()
-            .resolve(&FieldLength::VariableBits, &FieldStore::default())
-            .is_err());
-    }
-
-    #[test]
-    fn rejects_unsupported_field_length_function_sids() {
-        assert!(LengthResolver::default()
-            .resolve(&FieldLength::FunctionSid(9999), &FieldStore::default())
-            .is_err());
+    fn rejects_unsupported_field_length_sources() {
+        let cases = [
+            ("variable bytes", FieldLength::VariableBytes),
+            ("variable bits", FieldLength::VariableBits),
+            ("unsupported function SID", FieldLength::FunctionSid(9999)),
+        ];
+        for (label, length) in cases {
+            let result = LengthResolver::default().resolve(&length, &FieldStore::default());
+            let error = match result {
+                Ok(actual) => panic!("{label}: unexpectedly resolved to {actual} bits"),
+                Err(error) => error,
+            };
+            assert!(
+                matches!(error, SchcError::InvalidResidue(_)),
+                "{label}: expected InvalidResidue, got {error:?}"
+            );
+        }
     }
 
     #[test]

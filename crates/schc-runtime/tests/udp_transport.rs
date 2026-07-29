@@ -9,6 +9,7 @@ use std::time::Duration;
 use support::{context, downlink_packet, management_packet, node};
 
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
+const NO_OUTPUT_TIMEOUT: Duration = Duration::from_millis(100);
 
 fn bound_socket() -> (UdpSocket, SocketAddr) {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -44,72 +45,13 @@ fn assert_outbound_report(report: UdpReport, rule_id: RuleId, packet_len: usize,
     assert_eq!(report.sent_bytes, link_len);
 }
 
-fn assert_inbound_report(report: UdpReport, rule_id: RuleId, link_len: usize, packet_len: usize) {
-    assert_eq!(report.operation, UdpOperation::Inbound);
-    assert_eq!(report.rule_id, rule_id);
-    assert_eq!(report.received_bytes, link_len);
-    assert_eq!(report.sent_bytes, packet_len);
-}
-
-#[test]
-fn device_ingress_to_core_output_uses_one_raw_management_schc_datagram() {
-    let (device_link_socket, device_link) = bound_socket();
-    let (core_link_socket, core_link) = bound_socket();
-    let (device_ingress_socket, device_ingress) = bound_socket();
-    let (core_ingress_socket, core_ingress) = bound_socket();
-    let (core_output, core_output_addr) = output_socket();
-    let (_device_output, device_output_addr) = output_socket();
-
-    let device = UdpTransport::from_sockets(
-        node(NodeRole::Device, context()),
-        device_link_socket,
-        device_ingress_socket,
-        config(device_link, core_link, device_ingress, device_output_addr),
-    )
-    .unwrap();
-    let core = UdpTransport::from_sockets(
-        node(NodeRole::Core, context()),
-        core_link_socket,
-        core_ingress_socket,
-        config(core_link, device_link, core_ingress, core_output_addr),
-    )
-    .unwrap();
-    device.set_read_timeout(Some(READ_TIMEOUT)).unwrap();
-    core.set_read_timeout(Some(READ_TIMEOUT)).unwrap();
-
-    let management = management_packet();
-    let expected = node(NodeRole::Device, context())
-        .outbound(&management)
-        .unwrap();
-    assert_eq!(expected.frame().bit_len() % 8, 4);
-
-    let core_thread = thread::spawn(move || core.inbound_once());
-    let ingress_sender = UdpSocket::bind("127.0.0.1:0").unwrap();
-    ingress_sender
-        .send_to(&management, device.packet_ingress_local_addr().unwrap())
-        .unwrap();
-    let device_report = device.outbound_once().unwrap();
-    let core_report = core_thread.join().unwrap().unwrap();
-
-    let mut output = vec![0_u8; 65_535];
-    let (output_len, _) = core_output.recv_from(&mut output).unwrap();
-    assert_eq!(&output[..output_len], management.as_slice());
-    assert_outbound_report(
-        device_report,
-        RuleId::new(1, 4),
-        management.len(),
-        expected.frame().bytes().len(),
-    );
-    assert_inbound_report(
-        core_report,
-        RuleId::new(1, 4),
-        expected.frame().bytes().len(),
-        management.len(),
-    );
-}
-
-#[test]
-fn core_ingress_to_device_output_uses_one_raw_ordinary_schc_datagram() {
+fn assert_udp_direction_case(
+    label: &str,
+    outbound_role: NodeRole,
+    packet: &[u8],
+    expected_rule: RuleId,
+    expected_bit_remainder: usize,
+) {
     let (device_link_socket, device_link) = bound_socket();
     let (core_link_socket, core_link) = bound_socket();
     let (device_ingress_socket, device_ingress) = bound_socket();
@@ -117,13 +59,6 @@ fn core_ingress_to_device_output_uses_one_raw_ordinary_schc_datagram() {
     let (core_output, core_output_addr) = output_socket();
     let (device_output, device_output_addr) = output_socket();
 
-    let core = UdpTransport::from_sockets(
-        node(NodeRole::Core, context()),
-        core_link_socket,
-        core_ingress_socket,
-        config(core_link, device_link, core_ingress, core_output_addr),
-    )
-    .unwrap();
     let device = UdpTransport::from_sockets(
         node(NodeRole::Device, context()),
         device_link_socket,
@@ -131,35 +66,89 @@ fn core_ingress_to_device_output_uses_one_raw_ordinary_schc_datagram() {
         config(device_link, core_link, device_ingress, device_output_addr),
     )
     .unwrap();
-    core.set_read_timeout(Some(READ_TIMEOUT)).unwrap();
-    device.set_read_timeout(Some(READ_TIMEOUT)).unwrap();
+    let core = UdpTransport::from_sockets(
+        node(NodeRole::Core, context()),
+        core_link_socket,
+        core_ingress_socket,
+        config(core_link, device_link, core_ingress, core_output_addr),
+    )
+    .unwrap();
+    let (outbound, inbound, output, _unused_output) = match outbound_role {
+        NodeRole::Device => (device, core, core_output, device_output),
+        NodeRole::Core => (core, device, device_output, core_output),
+    };
+    outbound.set_read_timeout(Some(READ_TIMEOUT)).unwrap();
+    inbound.set_read_timeout(Some(READ_TIMEOUT)).unwrap();
 
-    let packet = downlink_packet();
-    let expected = node(NodeRole::Core, context()).outbound(&packet).unwrap();
-    let device_thread = thread::spawn(move || device.inbound_once());
+    let expected = node(outbound_role, context())
+        .outbound(packet)
+        .unwrap_or_else(|error| panic!("{label}: node compression: {error}"));
+    assert_eq!(
+        expected.frame().bit_len() % 8,
+        expected_bit_remainder,
+        "{label}: meaningful-bit alignment changed"
+    );
+    let ingress_address = outbound.packet_ingress_local_addr().unwrap();
+    let inbound_thread = thread::spawn(move || inbound.inbound_once());
     let ingress_sender = UdpSocket::bind("127.0.0.1:0").unwrap();
     ingress_sender
-        .send_to(&packet, core.packet_ingress_local_addr().unwrap())
-        .unwrap();
-    let core_report = core.outbound_once().unwrap();
-    let device_report = device_thread.join().unwrap().unwrap();
+        .send_to(packet, ingress_address)
+        .unwrap_or_else(|error| panic!("{label}: packet ingress: {error}"));
+    let outbound_report = outbound
+        .outbound_once()
+        .unwrap_or_else(|error| panic!("{label}: outbound: {error}"));
+    let inbound_report = inbound_thread
+        .join()
+        .unwrap()
+        .unwrap_or_else(|error| panic!("{label}: inbound: {error}"));
 
-    let mut output = vec![0_u8; 65_535];
-    let (output_len, _) = device_output.recv_from(&mut output).unwrap();
-    assert_eq!(&output[..output_len], packet.as_slice());
-    assert_outbound_report(
-        core_report,
-        RuleId::new(2, 4),
-        packet.len(),
-        expected.frame().bytes().len(),
+    let mut received = vec![0_u8; 65_535];
+    let (received_len, _) = output
+        .recv_from(&mut received)
+        .unwrap_or_else(|error| panic!("{label}: packet output: {error}"));
+    assert_eq!(
+        &received[..received_len],
+        packet,
+        "{label}: packet boundary changed"
     );
-    assert_inbound_report(
-        device_report,
-        RuleId::new(2, 4),
-        expected.frame().bytes().len(),
-        packet.len(),
+    assert_eq!(
+        outbound_report,
+        UdpReport {
+            operation: UdpOperation::Outbound,
+            rule_id: expected_rule,
+            received_bytes: packet.len(),
+            sent_bytes: expected.frame().bytes().len(),
+        },
+        "{label}: outbound report changed"
     );
-    drop(core_output);
+    assert_eq!(
+        inbound_report,
+        UdpReport {
+            operation: UdpOperation::Inbound,
+            rule_id: expected_rule,
+            received_bytes: expected.frame().bytes().len(),
+            sent_bytes: packet.len(),
+        },
+        "{label}: inbound report changed"
+    );
+}
+
+#[test]
+fn udp_transport_preserves_both_direction_packet_boundaries_and_rule_ids() {
+    assert_udp_direction_case(
+        "device ingress to core management output",
+        NodeRole::Device,
+        &management_packet(),
+        RuleId::new(1, 4),
+        4,
+    );
+    assert_udp_direction_case(
+        "core ingress to device ordinary output",
+        NodeRole::Core,
+        &downlink_packet(),
+        RuleId::new(2, 4),
+        4,
+    );
 }
 
 #[test]
@@ -224,6 +213,9 @@ fn link_datagrams_from_unexpected_peers_are_rejected_before_decompression() {
         .unwrap();
     let error = core.inbound_once().unwrap_err();
     assert!(matches!(error, UdpError::UnexpectedLinkPeer { .. }));
+    packet_output
+        .set_read_timeout(Some(NO_OUTPUT_TIMEOUT))
+        .unwrap();
     packet_output
         .recv_from(&mut [0_u8; 64])
         .expect_err("unexpected peer must not produce packet output");
