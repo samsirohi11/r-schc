@@ -14,10 +14,12 @@ SCHC fragmentation and reassembly are not implemented.
 | --- | --- |
 | `schc-core` | Bit-level codecs, packet models, SID and SoR loading, rule selection, compression, and decompression. |
 | `schc-runtime` | Device profiles, core and device roles, raw SCHC frames, UDP packet boundaries, and Linux TUN integration. |
+| `schc-cli` | The `schc-node` executable, Clap argument parsing, filesystem loading, and UDP/TUN process loops. |
 
 `schc-core` has no dependency on CORECONF or a transport runtime.
-`schc-runtime` depends on `schc-core` and provides executable endpoint behavior without introducing management-protocol semantics.
-Applications may use either crate without using `r-schc-coreconf`.
+`schc-runtime` depends on `schc-core` and provides reusable endpoint behavior without CLI or management-protocol semantics.
+`schc-cli` depends on both libraries and provides the current long-running node executable.
+Applications may use `schc-core` or `schc-runtime` without using the CLI or `r-schc-coreconf`.
 
 ## Rule inputs
 
@@ -36,11 +38,11 @@ Complete IPv6 packets can enter and leave through explicit UDP packet-boundary s
 The role, SID registry, SoR, device identity, addresses, and optional IIDs are provided explicitly.
 
 ```sh
-cargo run -p schc-runtime --bin schc-node -- --help
+cargo run -p schc-cli --bin schc-node -- --help
 ```
 
 The current binary is a long-running endpoint runtime.
-One-shot `validate`, `inspect`, `compress`, and `decompress` commands are planned as a separate CLI boundary so that CLI parsing does not remain part of the reusable runtime library.
+One-shot validation and packet commands are future work; the current executable remains a long-running endpoint runtime.
 
 ## Build and validation
 
