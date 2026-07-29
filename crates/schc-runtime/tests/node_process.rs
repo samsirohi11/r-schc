@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const STARTUP_ATTEMPTS: usize = 8;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -262,13 +262,55 @@ fn wait_ready(child: &mut Child) -> Result<String, String> {
 }
 
 fn wait_child(child: &mut Child) -> io::Result<ChildReport> {
-    let status = child.wait()?;
-    let mut stderr = String::new();
-    if let Some(mut stream) = child.stderr.take() {
-        use std::io::Read;
-        stream.read_to_string(&mut stderr)?;
+    let deadline = Instant::now() + OUTPUT_TIMEOUT;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            let mut stderr = String::new();
+            if let Some(mut stream) = child.stderr.take() {
+                use std::io::Read;
+                stream.read_to_string(&mut stderr)?;
+            }
+            return Ok(ChildReport { status, stderr });
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "child did not exit within the process-test timeout",
+            ));
+        }
+        thread::sleep(Duration::from_millis(10));
     }
-    Ok(ChildReport { status, stderr })
+}
+
+fn spawn_invalid_sid_node(topology: &Topology) -> io::Result<Child> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sor = manifest.join("../../fixtures/core/core.sor");
+    let link_bind = topology.device_link_addr.to_string();
+    let link_peer = topology.core_link_addr.to_string();
+    let packet_ingress_bind = topology.device_ingress_addr.to_string();
+    let packet_output_peer = topology.device_output_addr.to_string();
+    Command::new(env!("CARGO_BIN_EXE_schc-node"))
+        .args(["--role", "device", "--sid"])
+        .arg(&sor)
+        .args(["--sor"])
+        .arg(sor)
+        .args([
+            "--device-id",
+            "failure-test-device",
+            "--link-bind",
+            &link_bind,
+            "--link-peer",
+            &link_peer,
+            "--packet-ingress-bind",
+            &packet_ingress_bind,
+            "--packet-output-peer",
+            &packet_output_peer,
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
 }
 
 fn packet(hex: &str) -> Vec<u8> {
@@ -276,7 +318,7 @@ fn packet(hex: &str) -> Vec<u8> {
 }
 
 #[test]
-fn two_processes_exchange_exact_ipv6_packets_in_both_directions() {
+fn two_processes_ignore_malformed_packets_and_exchange_exact_ipv6_packets_in_both_directions() {
     let (topology, mut children, device_ready, core_ready) =
         start_pair().expect("two-process SCHC topology should start");
     assert!(device_ready.contains(&format!(
@@ -328,4 +370,22 @@ fn two_processes_exchange_exact_ipv6_packets_in_both_directions() {
     assert_eq!(core.status.code(), Some(0), "core stderr: {}", core.stderr);
     assert!(device.stderr.contains("drop operation=outbound"));
     assert!(core.stderr.contains("drop operation=outbound"));
+}
+
+#[test]
+fn binary_validates_invalid_sid_before_binding_reserved_transport_addresses() {
+    let topology = reserve_topology().expect("UDP addresses should be reservable");
+    let mut child = spawn_invalid_sid_node(&topology).expect("invalid-SID process should start");
+    let report = wait_child(&mut child).expect("invalid SID should fail promptly");
+    assert_eq!(report.status.code(), Some(1), "stderr: {}", report.stderr);
+    assert!(
+        report.stderr.starts_with("schc-node: "),
+        "stderr: {}",
+        report.stderr
+    );
+    assert!(
+        report.stderr.contains("json parse error"),
+        "stderr: {}",
+        report.stderr
+    );
 }
