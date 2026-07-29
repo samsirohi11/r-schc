@@ -14,11 +14,11 @@ SCHC fragmentation and reassembly are not implemented.
 | --- | --- |
 | `schc-core` | Bit-level codecs, packet models, SID and SoR loading, rule selection, compression, and decompression. |
 | `schc-runtime` | Device profiles, core and device roles, raw SCHC frames, UDP packet boundaries, and Linux TUN integration. |
-| `schc-cli` | The `schc-node` executable, Clap argument parsing, filesystem loading, and UDP/TUN process loops. |
+| `schc-cli` | The `r-schc` executable, Clap argument parsing, filesystem loading, one-shot operations, and UDP/TUN process loops. |
 
 `schc-core` has no dependency on CORECONF or a transport runtime.
 `schc-runtime` depends on `schc-core` and provides reusable endpoint behavior without CLI or management-protocol semantics.
-`schc-cli` depends on both libraries and provides the current long-running node executable.
+`schc-cli` depends on both libraries and provides the `r-schc` validation, inspection, one-shot packet, and long-running endpoint commands.
 Applications may use `schc-core` or `schc-runtime` without using the CLI or `r-schc-coreconf`.
 
 ## Rule inputs
@@ -33,16 +33,24 @@ The loader validates rule identities and fields before a runtime is created.
 
 ## Standalone runtime
 
-The `schc-node` binary runs one core-side or device-side SCHC endpoint over a raw UDP link.
+The `r-schc run core` and `r-schc run device` commands run core-side or device-side SCHC endpoints over a raw UDP link.
 Complete IPv6 packets can enter and leave through explicit UDP packet-boundary sockets or, on Linux, a TUN device.
-The role, SID registry, SoR, device identity, addresses, and optional IIDs are provided explicitly.
+The SID registry, SoR, device identity, addresses, and optional IIDs are provided explicitly.
 
 ```sh
-cargo run -p schc-cli --bin schc-node -- --help
+cargo run -p schc-cli --bin r-schc -- --help
+cargo run -p schc-cli --bin r-schc -- validate --sid fixtures/core/ietf-schc@2026-05-07.sid --sor fixtures/core/core.sor
+cargo run -p schc-cli --bin r-schc -- inspect --sid fixtures/core/ietf-schc@2026-05-07.sid --sor fixtures/core/core.sor
+cargo run -p schc-cli --bin r-schc -- compress --sid fixtures/core/ietf-schc@2026-05-07.sid --sor fixtures/core/core.sor --device-id demo-device --device-iid 0000000000000001 --application-iid 0000000000000002 --position device --packet-hex 600000000015114020010db800000000000000000000000120010db80000000000000000000000021633163300156bb742011234aabbb163118dff4f4b
+cargo run -p schc-cli --bin r-schc -- decompress --sid fixtures/core/ietf-schc@2026-05-07.sid --sor fixtures/core/core.sor --device-id demo-device --device-iid 0000000000000001 --application-iid 0000000000000002 --position core --frame-hex 100848d2aaec24f4b0
+cargo run -p schc-cli --bin r-schc -- run device --sid fixtures/core/ietf-schc@2026-05-07.sid --sor fixtures/core/core.sor --device-id demo-device --link-bind 127.0.0.1:30000 --link-peer 127.0.0.1:30001 --packet-ingress-bind 127.0.0.1:30002 --packet-output-peer 127.0.0.1:30003
 ```
 
-The current binary is a long-running endpoint runtime.
-One-shot validation and packet commands are future work; the current executable remains a long-running endpoint runtime.
+The `validate` command loads and validates both rule inputs and reports their rule count.
+The `inspect` command reports each rule's identifier, nature, and entry count in file order.
+The `compress` and `decompress` commands process one complete packet or octet-padded SCHC frame and print stable line-oriented output.
+The `run core` and `run device` commands provide long-running UDP or Linux TUN endpoint behavior.
+Replace the example hexadecimal values with valid packet and SCHC frame bytes when running the one-shot commands.
 
 ## Build and validation
 

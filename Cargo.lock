@@ -227,6 +227,7 @@ dependencies = [
  "hex",
  "schc-core",
  "schc-runtime",
+ "thiserror",
 ]
 
 [[package]]

@@ -209,9 +209,9 @@ fn spawn_node(role: &str, topology: &Topology, operation_limit: usize) -> io::Re
         ),
         _ => unreachable!("test supplied an invalid role"),
     };
-    Command::new(env!("CARGO_BIN_EXE_schc-node"))
+    Command::new(env!("CARGO_BIN_EXE_r-schc"))
         .args([
-            "--role",
+            "run",
             role,
             "--sid",
             sid.to_str().expect("fixture path is UTF-8"),
@@ -284,6 +284,60 @@ fn wait_child(child: &mut Child) -> io::Result<ChildReport> {
     }
 }
 
+fn run_cli(args: &[String]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_r-schc"))
+        .args(args)
+        .output()
+        .expect("r-schc process should start")
+}
+
+fn fixture_paths() -> (String, String) {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    (
+        manifest
+            .join("../../fixtures/core/ietf-schc@2026-05-07.sid")
+            .to_str()
+            .expect("fixture path is UTF-8")
+            .to_owned(),
+        manifest
+            .join("../../fixtures/core/core.sor")
+            .to_str()
+            .expect("fixture path is UTF-8")
+            .to_owned(),
+    )
+}
+
+fn run_rule_args(command: &str) -> Vec<String> {
+    let (sid, sor) = fixture_paths();
+    vec![
+        command.to_owned(),
+        "--sid".to_owned(),
+        sid,
+        "--sor".to_owned(),
+        sor,
+    ]
+}
+
+fn run_profile_args(args: &mut Vec<String>) {
+    args.extend([
+        "--device-id".to_owned(),
+        "process-test-device".to_owned(),
+        "--device-iid".to_owned(),
+        "0000000000000001".to_owned(),
+        "--application-iid".to_owned(),
+        "0000000000000002".to_owned(),
+    ]);
+}
+
+fn assert_success(output: &std::process::Output) {
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn spawn_invalid_sid_node(topology: &Topology) -> io::Result<Child> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let sor = manifest.join("../../fixtures/core/core.sor");
@@ -291,8 +345,8 @@ fn spawn_invalid_sid_node(topology: &Topology) -> io::Result<Child> {
     let link_peer = topology.core_link_addr.to_string();
     let packet_ingress_bind = topology.device_ingress_addr.to_string();
     let packet_output_peer = topology.device_output_addr.to_string();
-    Command::new(env!("CARGO_BIN_EXE_schc-node"))
-        .args(["--role", "device", "--sid"])
+    Command::new(env!("CARGO_BIN_EXE_r-schc"))
+        .args(["run", "device", "--sid"])
         .arg(&sor)
         .args(["--sor"])
         .arg(sor)
@@ -370,6 +424,115 @@ fn two_processes_ignore_malformed_packets_and_exchange_exact_ipv6_packets_in_bot
     assert_eq!(core.status.code(), Some(0), "core stderr: {}", core.stderr);
     assert!(device.stderr.contains("drop operation=outbound"));
     assert!(core.stderr.contains("drop operation=outbound"));
+    assert!(device
+        .stderr
+        .contains("operation=outbound rule=16/8 received=61 sent=9"));
+    assert!(device
+        .stderr
+        .contains("operation=inbound rule=21/8 received=1 sent=96"));
+    assert!(core
+        .stderr
+        .contains("operation=outbound rule=21/8 received=96 sent=1"));
+    assert!(core
+        .stderr
+        .contains("operation=inbound rule=16/8 received=9 sent=61"));
+}
+
+#[test]
+fn one_shot_commands_validate_inspect_compress_and_decompress_exactly() {
+    let packet_hex = concat!(
+        "600000000015114020010db8000000000000000000000001",
+        "20010db80000000000000000000000021633163300156bb742011234aabbb163118dff4f4b"
+    );
+
+    let validate = run_cli(&run_rule_args("validate"));
+    assert_success(&validate);
+    assert_eq!(
+        String::from_utf8_lossy(&validate.stdout),
+        "valid rules=10\n"
+    );
+
+    let inspect = run_cli(&run_rule_args("inspect"));
+    assert_success(&inspect);
+    let inspect_lines = String::from_utf8_lossy(&inspect.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        inspect_lines,
+        [
+            "rules=10",
+            "rule=16/8 nature=compression entries=23",
+            "rule=17/8 nature=compression entries=14",
+            "rule=18/8 nature=compression entries=15",
+            "rule=19/8 nature=compression entries=15",
+            "rule=20/8 nature=compression entries=16",
+            "rule=21/8 nature=compression entries=28",
+            "rule=22/8 nature=compression entries=28",
+            "rule=23/8 nature=compression entries=28",
+            "rule=24/8 nature=compression entries=15",
+            "rule=25/8 nature=no-compression entries=0",
+        ]
+    );
+
+    let mut compress = run_rule_args("compress");
+    run_profile_args(&mut compress);
+    compress.extend([
+        "--position".to_owned(),
+        "device".to_owned(),
+        "--packet-hex".to_owned(),
+        packet_hex.to_owned(),
+    ]);
+    let compressed = run_cli(&compress);
+    assert_success(&compressed);
+    let compressed_lines = String::from_utf8_lossy(&compressed.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    assert_eq!(compressed_lines.len(), 3);
+    assert!(compressed_lines[0].starts_with("rule="));
+    let meaningful_bits = compressed_lines[1]
+        .strip_prefix("bits=")
+        .expect("compress reports meaningful bits")
+        .parse::<usize>()
+        .expect("meaningful bits are numeric");
+    assert!(meaningful_bits > 0);
+    let frame_hex = compressed_lines[2]
+        .strip_prefix("schc=")
+        .expect("compress reports SCHC bytes");
+    assert!(!frame_hex.is_empty());
+    assert!(frame_hex
+        .bytes()
+        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
+
+    let mut decompress = run_rule_args("decompress");
+    run_profile_args(&mut decompress);
+    decompress.extend([
+        "--position".to_owned(),
+        "core".to_owned(),
+        "--frame-hex".to_owned(),
+        frame_hex.to_owned(),
+    ]);
+    let decompressed = run_cli(&decompress);
+    assert_success(&decompressed);
+    assert_eq!(
+        String::from_utf8_lossy(&decompressed.stdout),
+        format!("{}\npacket={packet_hex}\n", compressed_lines[0])
+    );
+
+    let mut malformed = run_rule_args("compress");
+    run_profile_args(&mut malformed);
+    malformed.extend([
+        "--position".to_owned(),
+        "device".to_owned(),
+        "--packet-hex".to_owned(),
+        "abc".to_owned(),
+    ]);
+    let malformed_output = run_cli(&malformed);
+    assert!(!malformed_output.status.success());
+    let malformed_stderr = String::from_utf8_lossy(&malformed_output.stderr);
+    assert!(malformed_stderr.starts_with("r-schc: "));
+    assert!(malformed_stderr.contains("even number"));
 }
 
 #[test]
@@ -379,7 +542,7 @@ fn binary_validates_invalid_sid_before_binding_reserved_transport_addresses() {
     let report = wait_child(&mut child).expect("invalid SID should fail promptly");
     assert_eq!(report.status.code(), Some(1), "stderr: {}", report.stderr);
     assert!(
-        report.stderr.starts_with("schc-node: "),
+        report.stderr.starts_with("r-schc: "),
         "stderr: {}",
         report.stderr
     );
