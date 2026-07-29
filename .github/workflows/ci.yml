@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust 1.85
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Verify Rust 1.85 baseline
+        shell: bash
+        run: |
+          rustc --version --verbose
+          [[ "$(rustc --version)" == "rustc 1.85.0 "* ]]
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Run strict Clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Run workspace tests
+        run: cargo test --workspace --all-targets --all-features
+      - name: Build documentation with warnings denied
+        run: RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps

@@ -6,7 +6,10 @@ use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use thiserror::Error;
 
-const RECEIVE_BUFFER_BYTES: usize = 65_535;
+/// A UDP length includes its 8-byte header, so the largest UDP payload is
+/// 65,527 bytes. These runtime boundaries receive UDP datagrams, not raw IPv6
+/// packets, so a 65,535-byte buffer covers every datagram they can receive.
+const UDP_RECEIVE_BUFFER_BYTES: usize = u16::MAX as usize;
 
 /// Explicit socket addresses for the two UDP boundaries.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -203,7 +206,7 @@ impl UdpTransport {
     /// Returns an error when ingress is malformed, SCHC processing fails, or
     /// the link send fails.
     pub fn outbound_once(&self) -> Result<UdpReport, UdpError> {
-        let mut packet = vec![0_u8; RECEIVE_BUFFER_BYTES];
+        let mut packet = vec![0_u8; UDP_RECEIVE_BUFFER_BYTES];
         let (received_bytes, _) = self.packet_ingress.recv_from(&mut packet)?;
         let packet = &packet[..received_bytes];
         Ipv6Packet::parse(packet).map_err(UdpError::InvalidIpv6)?;
@@ -237,7 +240,7 @@ impl UdpTransport {
     /// Returns [`UdpError::UnexpectedLinkPeer`] before SCHC processing when the
     /// datagram source does not equal the configured link peer.
     pub fn inbound_once(&self) -> Result<UdpReport, UdpError> {
-        let mut compressed = vec![0_u8; RECEIVE_BUFFER_BYTES];
+        let mut compressed = vec![0_u8; UDP_RECEIVE_BUFFER_BYTES];
         let (received_bytes, source) = self.link_socket.recv_from(&mut compressed)?;
         if source != self.config.link_peer {
             return Err(UdpError::UnexpectedLinkPeer {

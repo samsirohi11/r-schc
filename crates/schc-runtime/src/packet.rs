@@ -10,7 +10,10 @@ use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use thiserror::Error;
 
-const RECEIVE_BUFFER_BYTES: usize = 65_535;
+/// A UDP length includes its 8-byte header, so the largest UDP payload is
+/// 65,527 bytes. The SCHC link is a UDP datagram boundary, so a 65,535-byte
+/// buffer covers every link datagram this transport can receive.
+const UDP_RECEIVE_BUFFER_BYTES: usize = u16::MAX as usize;
 
 /// A packet-oriented device boundary.
 ///
@@ -289,7 +292,7 @@ impl<D: PacketDevice> PacketTransport<D> {
     ///
     /// Returns a typed link, peer, runtime, IPv6, or device-write error.
     pub fn inbound_once(&mut self) -> Result<PacketReport, PacketTransportError> {
-        let mut compressed = vec![0_u8; RECEIVE_BUFFER_BYTES];
+        let mut compressed = vec![0_u8; UDP_RECEIVE_BUFFER_BYTES];
         let (received_bytes, source) = self
             .link_socket
             .recv_from(&mut compressed)
