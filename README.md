@@ -2,7 +2,6 @@
 
 `r-schc` is an independent Rust implementation of Static Context Header Compression (SCHC).
 It owns SCHC packet parsing, rule loading, compression, decompression, and endpoint runtime behavior.
-It does not implement CORECONF management semantics, application datastores, or SCHC rule-management workflows.
 
 The implementation supports the checked-in IPv6, UDP, CoAP, ICMPv6, generic payload, and no-compression profiles.
 SCHC fragmentation and reassembly are not implemented.
@@ -15,7 +14,6 @@ SCHC fragmentation and reassembly are not implemented.
 | `schc-runtime` | Device profiles, endpoint roles, exact-bit frames, UDP packet boundaries, and Linux TUN integration. |
 | `schc-cli` | The `r-schc` executable, one-shot operations, and long-running UDP or TUN endpoint loops. |
 
-The public `r-schc-coreconf` repository remains an independent integration project.
 See [Architecture](docs/ARCHITECTURE.md) for dependency direction and crate boundaries.
 
 ## CLI
@@ -27,6 +25,8 @@ cargo run -p schc-cli --bin r-schc -- --help
 ```
 
 See [CLI documentation](docs/CLI.md) for rule inputs, position and direction semantics, stable output, UDP mode, and Linux TUN mode.
+
+The complete Linux namespace, TUN, and aiocoap smoke demo is documented in the [coap-tun runbook](demo/coap-tun/README.md).
 
 ## Build and validation
 

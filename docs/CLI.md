@@ -41,7 +41,7 @@ r-schc validate \
   --sor fixtures/core/core.sor
 ```
 
-Inspect rules in file order.
+Inspect the compressor decision tree built from the loaded rules.
 
 ```sh
 r-schc inspect \
@@ -99,11 +99,33 @@ A wrong endpoint and flow combination is rejected instead of silently reversing 
 valid rules=N
 ```
 
-`inspect` prints the rule count followed by one line per rule.
+`inspect` prints the actual compressor decision tree built from the loaded rules.
+The first line is `rules=N`, followed by `nodes=N branches=N` and a `root` line.
+Shared field prefixes appear once, and divergent target or field details appear on separate nested branches.
+The CLI preserves the branch order stored by `DecisionTree::build` and does not resort it.
+A node can contain both a RuleID leaf and branches because compression evaluates the node candidate before traversing its branches.
+RuleID details appear only on node leaves and are resolved through the exact source rule order stored by the tree.
+The empty no-compression rule is therefore the root leaf fallback beside the shared compression branch in the canonical inputs.
+Among matching compression candidates, the compressor selects the shortest compressed bit length and then the earliest source rule order.
+Decompression selects a rule directly from the encoded RuleID instead of traversing this decision tree.
+Each branch leaf contains `entry=INDEX`, `field=FAMILY:IDENTITY`, `length=LENGTH`, `position=POSITION`, `direction=bi|up|down`, `target=TARGET`, `match=MATCH`, and `cda=ACTION`.
+Field families use lowercase prefixes for `ipv6`, `udp`, `coap`, `icmpv6`, and `coap-option:NUMBER`.
+The other field identities are `payload`, `unused`, `synthetic:coap-marker`, and `unknown-sid:SID`.
+Fixed lengths use `BITSb`, variable lengths use `variable-bytes` or `variable-bits`, token lengths use `token-length`, previous-field lengths use `previous-field:ENTRY/UNIT`, and function lengths use `function-sid:SID`.
+Target byte strings use lowercase `0x` hex and mapping targets use an ordered `mapping=[...]` form.
+Matching operators use `equal`, `ignore`, `mapping`, or `msb:WIDTH`.
+CDA values use stable lowercase identifiers such as `not-sent`, `value-sent`, `mapping-sent`, `lsb`, `compute`, `device-iid`, and `application-iid`.
 
 ```text
-rules=N
-rule=VALUE/BITS nature=NATURE entries=COUNT
+rules=3
+nodes=4 branches=3
+root
+├── rule=25/8 nature=no-compression entries=0
+└── entry=0 field=ipv6:fid-ipv6-version length=4b position=1 direction=bi target=0x06 match=equal cda=not-sent
+    ├── entry=1 field=ipv6:fid-ipv6-nextheader length=8b position=1 direction=bi target=0x11 match=equal cda=not-sent
+    │   └── rule=16/8 nature=compression entries=2
+    └── entry=1 field=ipv6:fid-ipv6-nextheader length=8b position=1 direction=bi target=0x3a match=equal cda=not-sent
+        └── rule=17/8 nature=compression entries=2
 ```
 
 `compress` prints the selected RuleID, meaningful bit length, and raw SCHC bytes.
@@ -159,7 +181,6 @@ One complete IPv6 packet is read from each packet-ingress datagram.
 One complete reconstructed IPv6 packet is sent to the packet-output peer.
 
 The SCHC link sends one raw octet-padded SCHC datagram per UDP datagram.
-No metadata header is added.
 The expected link peer is checked before decompression.
 
 `--operation-limit COUNT` exits after the requested number of successful operations.
@@ -191,6 +212,8 @@ The runtime does not add a packet-information header to TUN packets.
 
 The UDP packet-boundary options and TUN options are mutually exclusive.
 
+For the complete namespace and aiocoap application smoke demo, see the [coap-tun runbook](../demo/coap-tun/README.md).
+
 ## Exit codes and errors
 
 Clap usage errors, missing subcommands, invalid argument combinations, and argument values rejected during Clap parsing use exit code 2.
@@ -200,7 +223,4 @@ Successful validation, inspection, one-shot operations, and bounded endpoint run
 ## Non-goals
 
 The CLI does not implement SCHC fragmentation or reassembly.
-The CLI does not implement CORECONF management semantics.
-The CLI does not provide an application datastore.
 The CLI does not configure IPv6 addresses or routes.
-The CLI does not provide radio, gateway, or application-specific transport plugins.

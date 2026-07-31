@@ -2,23 +2,19 @@
 
 `r-schc` is an independent SCHC implementation.
 It owns packet parsing, rule loading, compression, decompression, and endpoint runtime behavior.
-It does not implement CORECONF management semantics, application datastores, or rule-management workflows.
 
 ## Crate ownership
 
 | Crate | Owns | Does not own |
 | --- | --- | --- |
-| `schc-core` | Bit cursors, packet models, SID path loading, typed rules, decision trees, compression, decompression, and wire-level validation. | Sockets, CLI filesystem policy and orchestration, process loops, and management protocols. |
-| `schc-runtime` | Device identities, profiles, endpoint roles, flow mapping, exact-bit frames, detailed RuleID results, UDP transport, packet-device transport, and Linux TUN integration. | CLI policy, application datastores, CORECONF management semantics, address configuration, and route configuration. |
+| `schc-core` | Bit cursors, packet models, SID path loading, typed rules, decision trees, compression, decompression, and wire-level validation. | Sockets, CLI orchestration, and process loops. |
+| `schc-runtime` | Device identities, profiles, endpoint roles, flow mapping, exact-bit frames, detailed RuleID results, UDP transport, packet-device transport, and Linux TUN integration. | CLI orchestration, address configuration, and route configuration. |
 | `schc-cli` | Clap parsing, filesystem loading, one-shot commands, long-running loops, output contracts, and transport setup. | SCHC algorithm implementation and rule semantics. |
 
 The dependency direction is one-way.
 `schc-core` has no dependency on `schc-runtime` or the CLI.
 `schc-runtime` depends on `schc-core` and exposes reusable endpoint behavior without CLI concerns.
 `schc-cli` depends on both libraries and assembles them into commands and process loops.
-
-The public `r-schc-coreconf` repository remains an independent integration project.
-It may combine versioned SCHC and CORECONF crates without changing the ownership boundary of this repository.
 
 ## Data flow
 
@@ -74,7 +70,6 @@ The transport validates the IPv6 header, declared payload length, and absence of
 A short device write is an error and is never reported as successful delivery.
 
 The SCHC link carries one raw octet-padded SCHC datagram per UDP datagram.
-It carries no metadata header.
 The meaningful bit length is preserved by `SchcFrame` for exact-bit frame APIs and is inferred only when a padded raw link operation requires it.
 Unexpected link peers are rejected before decompression.
 
@@ -98,14 +93,12 @@ Invalid endpoint paths, wrong devices, malformed frames, invalid packets, short 
 
 The implementation supports the checked-in IPv6, UDP, CoAP, ICMPv6, generic payload, no-compression, and exact-bit frame APIs.
 SCHC fragmentation and reassembly are not implemented.
-CORECONF management semantics are not implemented.
-Application datastore behavior is not implemented.
 The runtime does not configure addresses or routes.
 
 ## Testing ownership
 
 `schc-core` unit tests own bit primitives, matching operators, CDAs, field storage, length resolution, packet traversal, and decompression padding.
-Core integration tests own rule loading, CORECONF CBOR key semantics, SID compatibility, packet codecs, generic payloads, semantic packet behavior, and the canonical corpus.
+Core integration tests own rule loading, SCHC/SoR CBOR rule semantics, SID compatibility, packet codecs, generic payloads, semantic packet behavior, and the canonical corpus.
 
 `schc-runtime` tests own profiles, frame shape, endpoint paths, detailed errors, node routing, packet-device boundaries, UDP boundaries, the runtime corpus, and opt-in Linux TUN creation.
 `schc-cli` process tests own command output, startup validation, malformed-packet handling, and two-process packet exchange.

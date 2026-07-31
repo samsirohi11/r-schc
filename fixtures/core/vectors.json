@@ -1,13 +1,4 @@
 {
-  "provenance": {
-    "schema_version": 1,
-    "canonical_sid": {
-      "revision": "ietf-schc@2026-05-07",
-      "sha256": "9053856d017170092aa066f47d559169df87b71c0b32e7b702542c2b37eb78ff"
-    },
-    "generator": "tools/regenerate_core_sor.py",
-    "contract": "Expected vectors are committed regression and interoperability contracts."
-  },
   "vectors": [
     {
       "name": "udp-coap-token-options-variable-bit",

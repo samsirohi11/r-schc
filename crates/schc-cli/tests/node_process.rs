@@ -338,6 +338,80 @@ fn assert_success(output: &std::process::Output) {
     );
 }
 
+fn assert_detailed_inspect_output(output: &std::process::Output) {
+    let inspect_lines = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    assert_eq!(inspect_lines[0], "rules=10");
+    assert_eq!(inspect_lines[1], "nodes=114 branches=113");
+    assert_eq!(inspect_lines[2], "root");
+    assert_eq!(
+        inspect_lines[3],
+        "├── rule=25/8 nature=no-compression entries=0"
+    );
+    assert_eq!(
+        inspect_lines[4],
+        "└── entry=0 field=ipv6:fid-ipv6-version length=4b position=1 direction=bi target=0x06 match=equal cda=not-sent"
+    );
+    assert_eq!(
+        inspect_lines
+            .iter()
+            .filter(|line| {
+                line.as_str()
+                    == "└── entry=0 field=ipv6:fid-ipv6-version length=4b position=1 direction=bi target=0x06 match=equal cda=not-sent"
+            })
+            .count(),
+        1
+    );
+
+    let rule_nodes = inspect_lines
+        .iter()
+        .filter(|line| line.contains("rule="))
+        .collect::<Vec<_>>();
+    assert_eq!(rule_nodes.len(), 10);
+    let expected_rule_order = [
+        "25/8", "17/8", "16/8", "18/8", "19/8", "24/8", "21/8", "22/8", "23/8", "20/8",
+    ];
+    for (line, rule_id) in rule_nodes.iter().zip(expected_rule_order) {
+        assert!(line.contains(&format!("rule={rule_id} ")));
+        assert!(line.contains("├── rule=") || line.contains("└── rule="));
+        assert!(!line.contains("entry="));
+    }
+
+    let assert_nested = |expected: &str| {
+        let line = inspect_lines
+            .iter()
+            .find(|line| line.ends_with(expected))
+            .unwrap_or_else(|| panic!("missing nested inspect line: {expected}"));
+        assert!(line.len() > expected.len(), "line was not nested: {line}");
+    };
+    assert_nested(
+        "├── entry=4 field=ipv6:fid-ipv6-nextheader length=8b position=1 direction=bi target=0x11 match=equal cda=not-sent",
+    );
+    assert_nested(
+        "└── entry=4 field=ipv6:fid-ipv6-nextheader length=8b position=1 direction=bi target=0x3a match=equal cda=not-sent",
+    );
+    assert_nested(
+        "└── entry=22 field=payload length=variable-bytes position=1 direction=bi target=0x match=ignore cda=value-sent",
+    );
+    assert_nested(
+        "└── entry=20 field=coap-option:11 length=variable-bytes position=1 direction=up target=mapping=[0x63,0x73] match=mapping cda=mapping-sent",
+    );
+    assert_nested(
+        "└── entry=21 field=coap-option:12 length=variable-bits position=1 direction=up target=mapping=[0x8d,0x8e] match=mapping cda=mapping-sent",
+    );
+    assert_nested(
+        "└── entry=14 field=payload length=variable-bits position=1 direction=bi target=0x6162636465666768696a6b6c6d6e match=msb:8 cda=lsb",
+    );
+    assert_nested(
+        "└── entry=7 field=ipv6:fid-ipv6-deviid length=64b position=1 direction=bi target=0x0000000000000001 match=equal cda=device-iid",
+    );
+    assert_nested(
+        "└── entry=9 field=ipv6:fid-ipv6-appiid length=64b position=1 direction=bi target=0x0000000000000002 match=equal cda=application-iid",
+    );
+}
+
 fn spawn_invalid_sid_node(topology: &Topology) -> io::Result<Child> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let sor = manifest.join("../../fixtures/core/core.sor");
@@ -454,26 +528,10 @@ fn one_shot_commands_validate_inspect_compress_and_decompress_exactly() {
 
     let inspect = run_cli(&run_rule_args("inspect"));
     assert_success(&inspect);
-    let inspect_lines = String::from_utf8_lossy(&inspect.stdout)
-        .lines()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        inspect_lines,
-        [
-            "rules=10",
-            "rule=16/8 nature=compression entries=23",
-            "rule=17/8 nature=compression entries=14",
-            "rule=18/8 nature=compression entries=15",
-            "rule=19/8 nature=compression entries=15",
-            "rule=20/8 nature=compression entries=16",
-            "rule=21/8 nature=compression entries=28",
-            "rule=22/8 nature=compression entries=28",
-            "rule=23/8 nature=compression entries=28",
-            "rule=24/8 nature=compression entries=15",
-            "rule=25/8 nature=no-compression entries=0",
-        ]
-    );
+    let repeat_inspect = run_cli(&run_rule_args("inspect"));
+    assert_success(&repeat_inspect);
+    assert_eq!(inspect.stdout, repeat_inspect.stdout);
+    assert_detailed_inspect_output(&inspect);
 
     let mut compress = run_rule_args("compress");
     run_profile_args(&mut compress);

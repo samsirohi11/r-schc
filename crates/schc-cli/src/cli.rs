@@ -23,7 +23,7 @@ struct Cli {
 enum Command {
     /// Validate a SID registry and Set of Rules document.
     Validate(RuleArgs),
-    /// Inspect the loaded rules in file order.
+    /// Inspect the compressor decision tree built from the loaded rules.
     Inspect(RuleArgs),
     /// Compress one complete packet into an octet-padded SCHC frame.
     Compress(CompressArgs),

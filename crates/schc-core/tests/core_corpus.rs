@@ -8,22 +8,7 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Deserialize)]
 struct Corpus {
-    provenance: Provenance,
     vectors: Vec<Vector>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Provenance {
-    schema_version: u32,
-    canonical_sid: CanonicalSid,
-    generator: String,
-    contract: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct CanonicalSid {
-    revision: String,
-    sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -208,21 +193,6 @@ fn assert_vector_round_trip(context: &RuleContext, compressor: &Compressor, vect
 #[test]
 fn canonical_core_corpus_round_trips_every_rule() {
     let (context, corpus) = load_corpus();
-    assert_eq!(corpus.provenance.schema_version, 1);
-    assert_eq!(
-        corpus.provenance.canonical_sid.revision,
-        "ietf-schc@2026-05-07"
-    );
-    assert_eq!(
-        corpus.provenance.canonical_sid.sha256,
-        "9053856d017170092aa066f47d559169df87b71c0b32e7b702542c2b37eb78ff"
-    );
-    assert_eq!(corpus.provenance.generator, "tools/regenerate_core_sor.py");
-    assert_eq!(
-        corpus.provenance.contract,
-        "Expected vectors are committed regression and interoperability contracts."
-    );
-
     let loaded_rule_ids: BTreeSet<u64> = context
         .rules()
         .rules()
