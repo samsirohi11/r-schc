@@ -1,5 +1,4 @@
 [toolchain]
-# Rustup's 1.93 channel resolves to the Rust and Cargo 1.93.1 research baseline.
-channel = "1.93"
+channel = "1.93.1"
 components = ["rustfmt", "clippy"]
 profile = "minimal"
