@@ -101,7 +101,7 @@ DEP_DIR=$(mktemp -d /tmp/r-schc-aiocoap.XXXXXX)
 env -i HOME="$RUN_HOME" PYTHONPATH="$DEP_DIR" "$PYTHON_BIN" -s -c 'import aiocoap'
 
 cd -- "$REPO_DIR"
-cargo build --release -p schc-cli --bin r-schc
+cargo build --locked --release -p schc-cli --bin r-schc
 [[ -x "$BINARY" ]] || {
 	printf 'run.sh: release binary was not built\n' >&2
 	exit 1

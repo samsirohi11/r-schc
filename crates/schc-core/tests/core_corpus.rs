@@ -181,7 +181,7 @@ fn assert_vector_round_trip(context: &RuleContext, compressor: &Compressor, vect
     };
     assert_eq!(restored, packet, "{} packet changed", vector.name);
 
-    if vector.bit_len % 8 != 0 && vector.provider.is_none() {
+    if !vector.bit_len.is_multiple_of(8) && vector.provider.is_none() {
         let padded = Decompressor::new(context.clone())
             .unwrap()
             .decompress(position, &expected)

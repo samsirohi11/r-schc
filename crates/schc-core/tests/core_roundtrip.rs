@@ -504,9 +504,8 @@ fn direction_split_selects_and_rejects_directional_rules() {
                 .unwrap_or_else(|error| panic!("{label}: decompression: {error}"));
             assert_eq!(restored, packet, "{label}: reconstructed packet changed");
         } else {
-            let error = match compressor.compress(direction, &packet) {
-                Ok(_) => panic!("{label}: directional mismatch unexpectedly compressed"),
-                Err(error) => error,
+            let Err(error) = compressor.compress(direction, &packet) else {
+                panic!("{label}: directional mismatch unexpectedly compressed");
             };
             assert!(
                 matches!(error, SchcError::NoMatchingRule),

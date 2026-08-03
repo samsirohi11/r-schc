@@ -37,7 +37,7 @@ pub(crate) fn decode_hex(value: &str, name: &str) -> Result<Vec<u8>, HexError> {
             name: name.to_owned(),
         });
     }
-    if value.len() % 2 != 0 {
+    if !value.len().is_multiple_of(2) {
         return Err(HexError::OddLength {
             name: name.to_owned(),
             length: value.len(),

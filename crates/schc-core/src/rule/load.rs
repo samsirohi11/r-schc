@@ -1339,7 +1339,7 @@ fn target_value(
 }
 
 fn decode_hex(rule_index: usize, entry_index: usize, value: &str) -> Result<Vec<u8>> {
-    if value.len() % 2 != 0 {
+    if !value.len().is_multiple_of(2) {
         return Err(invalid_field(
             rule_index,
             entry_index,

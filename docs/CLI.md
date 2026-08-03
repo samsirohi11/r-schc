@@ -7,7 +7,7 @@ The `r-schc` binary validates rule inputs, inspects loaded rules, performs one-s
 Use the workspace binary during development.
 
 ```sh
-cargo run -p schc-cli --bin r-schc -- --help
+cargo run --locked -p schc-cli --bin r-schc -- --help
 ```
 
 The installed binary has the same command shape.

@@ -59,7 +59,7 @@ impl BitWriter {
 
         self.bit_len = bits;
         self.bytes.truncate(bits.div_ceil(8));
-        if bits % 8 != 0 {
+        if !bits.is_multiple_of(8) {
             let last = self.bytes.len() - 1;
             let keep_mask = u8::MAX << (8 - (bits % 8));
             self.bytes[last] &= keep_mask;
@@ -73,7 +73,7 @@ impl BitWriter {
     pub fn to_vec(&self) -> Vec<u8> {
         let mut bytes = self.bytes.clone();
         bytes.truncate(self.bit_len.div_ceil(8));
-        if self.bit_len % 8 != 0 {
+        if !self.bit_len.is_multiple_of(8) {
             let last = bytes.len() - 1;
             let keep_mask = u8::MAX << (8 - (self.bit_len % 8));
             bytes[last] &= keep_mask;
@@ -82,7 +82,7 @@ impl BitWriter {
     }
 
     pub(crate) fn write_bit(&mut self, bit: bool) {
-        if self.bit_len % 8 == 0 {
+        if self.bit_len.is_multiple_of(8) {
             self.bytes.push(0);
         }
 
