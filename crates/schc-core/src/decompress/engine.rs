@@ -585,7 +585,7 @@ fn validate_padding(reader: &mut BitReader<'_>) -> Result<()> {
 /// this function is reached.
 fn decode_no_compression_payload(reader: &mut BitReader<'_>) -> Result<Vec<u8>> {
     let remaining = reader.remaining();
-    if remaining % 8 != 0 {
+    if !remaining.is_multiple_of(8) {
         let mut tail = reader.clone();
         tail.set_position(reader.position() + remaining - (remaining % 8))?;
         let nonzero = (0..tail.remaining()).any(|_| tail.read_bits(1).is_ok_and(|bit| bit != 0));

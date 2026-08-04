@@ -288,9 +288,8 @@ fn coreconf_optional_and_missing_targets_follow_cda_semantics() {
         let registry = SidRegistry::load_path(sid_fixture()).unwrap();
         let mut cbor = Vec::new();
         ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-        let error = match RuleContext::from_cbor_slice(&cbor, registry) {
-            Ok(_) => panic!("{label}: missing target unexpectedly loaded"),
-            Err(error) => error,
+        let Err(error) = RuleContext::from_cbor_slice(&cbor, registry) else {
+            panic!("{label}: missing target unexpectedly loaded");
         };
         assert!(
             error.to_string().contains("byte target"),
@@ -440,9 +439,8 @@ fn coreconf_mapping_targets_preserve_shape_order_and_indexes() {
         let registry = SidRegistry::load_path(sid_fixture()).unwrap();
         let mut cbor = Vec::new();
         ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-        let error = match RuleContext::from_cbor_slice(&cbor, registry) {
-            Ok(_) => panic!("{label}: invalid mapping unexpectedly loaded"),
-            Err(error) => error,
+        let Err(error) = RuleContext::from_cbor_slice(&cbor, registry) else {
+            panic!("{label}: invalid mapping unexpectedly loaded");
         };
         assert!(
             error.to_string().contains(expected_message),
@@ -578,9 +576,8 @@ fn coreconf_field_identity_forms_are_validated() {
         let registry = SidRegistry::load_path(sid_fixture()).unwrap();
         let mut cbor = Vec::new();
         ciborium::ser::into_writer(&root, &mut cbor).unwrap();
-        let error = match RuleContext::from_cbor_slice(&cbor, registry) {
-            Ok(_) => panic!("{label}: invalid field identity unexpectedly loaded"),
-            Err(error) => error,
+        let Err(error) = RuleContext::from_cbor_slice(&cbor, registry) else {
+            panic!("{label}: invalid field identity unexpectedly loaded");
         };
         assert!(
             error

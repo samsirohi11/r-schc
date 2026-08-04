@@ -21,7 +21,7 @@ See [Architecture](docs/ARCHITECTURE.md) for dependency direction and crate boun
 Run the help command from the workspace.
 
 ```sh
-cargo run -p schc-cli --bin r-schc -- --help
+cargo run --locked -p schc-cli --bin r-schc -- --help
 ```
 
 See [CLI documentation](docs/CLI.md) for rule inputs, position and direction semantics, stable output, UDP mode, and Linux TUN mode.
@@ -30,13 +30,13 @@ The complete Linux namespace, TUN, and aiocoap smoke demo is documented in the [
 
 ## Build and validation
 
-Rust 1.85 is the minimum supported version.
+Rust and Cargo 1.93.1 are the required toolchain.
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-targets --all-features
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --all-targets --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
 ```
 
 ## License

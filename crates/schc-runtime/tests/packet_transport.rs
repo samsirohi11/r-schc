@@ -263,9 +263,8 @@ fn assert_invalid_ipv6_ingress(label: &str, packet: Vec<u8>) {
     let device = MemoryPacketDevice::with_read_result(Ok(packet));
     let mut transport = transport(NodeRole::Device, device, link_socket, link_bind, link_peer);
 
-    let error = match transport.outbound_once() {
-        Ok(_) => panic!("{label}: malformed IPv6 packet unexpectedly succeeded"),
-        Err(error) => error,
+    let Err(error) = transport.outbound_once() else {
+        panic!("{label}: malformed IPv6 packet unexpectedly succeeded");
     };
     assert!(
         matches!(error, PacketTransportError::InvalidIpv6(_)),

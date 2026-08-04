@@ -6,7 +6,7 @@ resolver = "2"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/schc-rs/r-schc"
-rust-version = "1.85"
+rust-version = "1.93.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

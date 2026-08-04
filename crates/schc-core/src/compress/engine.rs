@@ -537,7 +537,7 @@ fn write_residue(
         Cda::ValueSent => {
             match &branch.parse.length {
                 FieldLength::VariableBytes => {
-                    if field.bit_len() % 8 != 0 {
+                    if !field.bit_len().is_multiple_of(8) {
                         return Err(SchcError::InvalidResidue(
                             "variable byte field is not byte aligned".to_owned(),
                         ));
@@ -574,7 +574,7 @@ fn write_residue(
             };
             match branch.parse.length {
                 FieldLength::VariableBytes => {
-                    if field.bit_len() % 8 != 0 {
+                    if !field.bit_len().is_multiple_of(8) {
                         return Err(SchcError::InvalidResidue(
                             "variable byte field is not byte aligned".to_owned(),
                         ));

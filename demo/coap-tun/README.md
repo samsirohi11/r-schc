@@ -12,7 +12,7 @@ The application traffic remains IPv6 and is routed through the TUN interfaces.
 
 Run the demo on Linux as a normal user with permission to use `sudo`.
 
-The host needs Rust 1.85 or newer, Bash, Cargo, Python 3.10 or newer, and `python3 -m pip`.
+The host needs Rust and Cargo 1.93.1, Bash, Python 3.10 or newer, and `python3 -m pip`.
 
 The privileged phase also needs `ip`, `sysctl`, `setpriv`, and a readable and writable `/dev/net/tun`.
 
@@ -28,7 +28,7 @@ From the repository root, run one command as a normal user.
 ./demo/coap-tun/run.sh
 ```
 
-The wrapper builds `schc-cli` with `cargo build --release -p schc-cli --bin r-schc` before entering the privileged phase.
+The wrapper builds `schc-cli` with `cargo build --locked --release -p schc-cli --bin r-schc` before entering the privileged phase.
 
 It installs `aiocoap==0.4.17` from `requirements.txt` into a fresh user-owned `/tmp` directory with `pip --target`.
 

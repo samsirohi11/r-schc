@@ -753,9 +753,8 @@ fn rule_id_validation_covers_json_and_cbor_prefix_cases() {
         ),
     ];
     for (label, json, first_value, first_bits, second_value, second_bits) in json_cases {
-        let error = match RuleContext::from_json_str(json, SidRegistry::default()) {
-            Ok(_) => panic!("{label}: ambiguous RuleID set unexpectedly loaded"),
-            Err(error) => error,
+        let Err(error) = RuleContext::from_json_str(json, SidRegistry::default()) else {
+            panic!("{label}: ambiguous RuleID set unexpectedly loaded");
         };
         assert_rule_id_prefix_error(
             label,
