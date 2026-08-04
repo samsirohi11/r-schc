@@ -579,10 +579,10 @@ fn validate_padding(reader: &mut BitReader<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Decodes a no-compression payload by reading every byte that follows the
-/// rule ID. The exact meaningful length must leave a whole number of packet
-/// bytes; lower-layer padding is removed by the byte-oriented caller before
-/// this function is reached.
+/// Decodes a no-compression payload as opaque bytes by reading every byte that
+/// follows the rule ID. The exact meaningful length must leave a whole number
+/// of packet bytes; lower-layer padding is removed by the byte-oriented caller
+/// before this function is reached.
 fn decode_no_compression_payload(reader: &mut BitReader<'_>) -> Result<Vec<u8>> {
     let remaining = reader.remaining();
     if !remaining.is_multiple_of(8) {
@@ -598,9 +598,7 @@ fn decode_no_compression_payload(reader: &mut BitReader<'_>) -> Result<Vec<u8>> 
             "{reason}: {remaining} trailing bits remain"
         )));
     }
-    let packet = reader.read_bytes_padded(remaining)?;
-    crate::packet::validate_packet_lengths(&packet)?;
-    Ok(packet)
+    reader.read_bytes_padded(remaining)
 }
 
 #[cfg(test)]

@@ -142,8 +142,16 @@ impl RuleContext {
     /// Returns [`SchcError::InvalidRule`] or [`SchcError::InvalidRuleField`] when
     /// the decoded rule structure is invalid or references missing SID values.
     pub fn from_cbor_slice(data: &[u8], sid_registry: SidRegistry) -> Result<Self> {
-        let root: Value = ciborium::de::from_reader(Cursor::new(data))
+        let mut cursor = Cursor::new(data);
+        let root: Value = ciborium::de::from_reader(&mut cursor)
             .map_err(|error| SchcError::Cbor(error.to_string()))?;
+        let data_len = u64::try_from(data.len())
+            .map_err(|_| SchcError::Cbor("rule document is too large".to_owned()))?;
+        if cursor.position() != data_len {
+            return Err(SchcError::Cbor(
+                "trailing bytes after the CORECONF rule document".to_owned(),
+            ));
+        }
         let envelope = required_map_value(&root, 2574)
             .map_err(|reason| SchcError::Cbor(format!("missing CORECONF root 2574: {reason}")))?;
         let rule_values = required_array(envelope, 23)

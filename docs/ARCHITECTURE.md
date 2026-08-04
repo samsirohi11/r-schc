@@ -61,7 +61,9 @@ The CLI `--position` value determines the endpoint role and the direction of one
 | `run core` | Core | Core | Downlink compression and uplink decompression |
 
 Invalid endpoint and flow combinations are rejected as typed runtime errors.
-The runtime requires a matching local `DeviceId` and validates optional eight-byte Device IID and Application IID values before packet processing.
+The runtime requires a matching local `DeviceId`.
+Optional eight-byte Device IID and Application IID values are required only when the selected compression rule uses the corresponding external IID CDA.
+The compressor validates the extracted field value in its actual packet scope and effective direction, reversing direction for embedded IPv6 fields.
 
 ## Transport boundaries
 
@@ -83,7 +85,10 @@ TUN creation is Linux-only and normally requires interface-creation privileges.
 A `DeviceId` identifies the local runtime instance.
 An optional Device IID identifies the device-side IPv6 identity.
 An optional Application IID identifies the application-side IPv6 identity.
-External IID reconstruction is explicit and fails with a typed core error when a required value is missing or has the wrong width.
+External IID compression and reconstruction are explicit and use the same runtime provider.
+Only the selected compression rule can require the optional values.
+Validation compares the actual extracted outer or embedded field against the authoritative profile value, with embedded fields using the reversed inner direction.
+A required value that is missing, the wrong width, or different from the extracted field fails with a typed core error.
 
 Core errors remain detailed through `RuntimeError::Core`.
 Unsupported fragmentation is mapped to a typed runtime error.

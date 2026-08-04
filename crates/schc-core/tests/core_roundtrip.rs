@@ -186,6 +186,26 @@ fn no_compression_compresses_arbitrary_non_ipv6_bytes() {
 }
 
 #[test]
+fn no_compression_round_trips_malformed_ipv6_udp_bytes_opaquely() {
+    let context = no_compression_byte_aligned_context();
+    let packet = hex::decode(
+        "600000000008114000000000000000000000000000000000000000000000000000000000000000000001163300000000",
+    )
+    .unwrap();
+
+    let compressed = Compressor::new(context.clone())
+        .unwrap()
+        .compress(Direction::Up, &packet)
+        .unwrap();
+    let restored = Decompressor::new(context)
+        .unwrap()
+        .decompress(Position::Core, compressed.bytes())
+        .unwrap();
+
+    assert_eq!(restored, packet);
+}
+
+#[test]
 fn no_compression_fallback_wraps_non_ipv6_packet() {
     let context = compression_with_no_compression_fallback_context();
     let packet = b"not an IPv6 packet".to_vec();

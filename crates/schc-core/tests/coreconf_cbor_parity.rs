@@ -7,9 +7,10 @@
 //! 12 = matching-operator, 13 = matching-operator-value,
 //! 16 = comp-decomp-action.
 
+use schc_core::tree::DecisionTree;
 use schc_core::{
-    Cda, DirectionSelector, FieldLength, FieldRef, MatchingOperator, RuleContext, SidRegistry,
-    TargetValue,
+    Cda, DirectionSelector, FieldLength, FieldRef, MatchingOperator, RuleContext, SchcError,
+    SidRegistry, TargetValue,
 };
 
 fn sid_fixture() -> &'static str {
@@ -487,6 +488,71 @@ fn cbor_entries_are_normalized_by_explicit_entry_index() {
         FieldRef::Ipv6("fid-ipv6-version")
     );
     assert_eq!(context.rules().rules()[0].fields()[0].entry_index, 0);
+}
+
+#[test]
+fn cbor_loader_rejects_trailing_document_data() {
+    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
+    let mut cbor = Vec::new();
+    ciborium::ser::into_writer(&coreconf_rule(), &mut cbor).unwrap();
+    cbor.extend_from_slice(&[0, 0xff]);
+
+    let error = RuleContext::from_cbor_slice(&cbor, registry).unwrap_err();
+
+    assert!(matches!(
+        error,
+        SchcError::Cbor(reason)
+            if reason == "trailing bytes after the CORECONF rule document"
+    ));
+}
+
+#[test]
+fn non_contiguous_entry_indexes_are_kept_separate_and_sorted() {
+    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
+    let mut cbor = Vec::new();
+    ciborium::ser::into_writer(&non_contiguous_index_rules(), &mut cbor).unwrap();
+    let context = RuleContext::from_cbor_slice(&cbor, registry).unwrap();
+
+    assert_eq!(context.rules().rules()[0].fields()[0].entry_index, 100);
+    assert_eq!(context.rules().rules()[1].fields()[0].entry_index, 0);
+
+    let tree = DecisionTree::build(context.rules()).unwrap();
+    let root_entry_indexes = tree.nodes()[0]
+        .branches
+        .iter()
+        .map(|branch| branch.parse.entry_index)
+        .collect::<Vec<_>>();
+    assert_eq!(root_entry_indexes, [0, 100]);
+}
+
+fn non_contiguous_index_rules() -> ciborium::value::Value {
+    let fields = [100_i128, 0_i128]
+        .into_iter()
+        .map(|entry_index| {
+            normal_coreconf_field(CoreconfField {
+                entry_index,
+                field_sid: sid_value("fid-ipv6-version"),
+                length: int(4),
+                length_value: None,
+                direction_sid: sid_value("di-bidirectional"),
+                field_position: 1,
+                target: Some(target_list(vec![bytes(&[0x06])])),
+                matching_sid: sid_value("mo-equal"),
+                matching_value: None,
+                cda_sid: sid_value("cda-not-sent"),
+            })
+        })
+        .enumerate()
+        .map(|(rule_id, field)| {
+            map(vec![
+                (int(1), int(8)),
+                (int(2), int((rule_id + 1) as i128)),
+                (int(23), array(vec![field])),
+            ])
+        })
+        .collect::<Vec<_>>();
+
+    map(vec![(int(2574), map(vec![(int(23), array(fields))]))])
 }
 
 #[test]

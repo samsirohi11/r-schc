@@ -32,10 +32,14 @@ impl LengthResolver {
                 let value = usize::try_from(value.to_u64()?).map_err(|_| {
                     SchcError::InvalidResidue("field length value does not fit usize".to_owned())
                 })?;
-                Ok(match unit {
-                    LengthUnit::Bytes => value * 8,
-                    LengthUnit::Bits => value,
-                })
+                match unit {
+                    LengthUnit::Bytes => value.checked_mul(8).ok_or_else(|| {
+                        SchcError::InvalidResidue(
+                            "field length in bytes overflows the bit length".to_owned(),
+                        )
+                    }),
+                    LengthUnit::Bits => Ok(value),
+                }
             }
             FieldLength::VariableBytes | FieldLength::VariableBits => {
                 Err(SchcError::InvalidResidue(
@@ -157,6 +161,32 @@ mod tests {
             13,
             "previous-field bit length: resolved length changed"
         );
+    }
+
+    #[test]
+    fn rejects_previous_field_byte_length_overflow() {
+        let mut fields = FieldStore::default();
+        let value = u64::try_from(usize::MAX).expect("usize must fit in u64");
+        fields.insert(
+            FieldKey::new(FieldRef::Coap("fid-coap-option-length"), 1, 7),
+            FieldValue::from_u64(value, 64).unwrap(),
+        );
+
+        let error = LengthResolver::default()
+            .resolve(
+                &FieldLength::FromPreviousField {
+                    entry_index: 7,
+                    unit: LengthUnit::Bytes,
+                },
+                &fields,
+            )
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            SchcError::InvalidResidue(reason)
+                if reason == "field length in bytes overflows the bit length"
+        ));
     }
 
     #[test]

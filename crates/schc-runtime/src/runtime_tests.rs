@@ -89,6 +89,213 @@ fn runtime_rejects_missing_profile_values_as_core_errors() {
 }
 
 #[test]
+fn runtime_allows_ordinary_selected_rule_without_external_profile() {
+    let device = DeviceId::new("prototype-device").unwrap();
+    let runtime = Runtime::new(device.clone(), context(), DeviceProfile::default()).unwrap();
+    let packet = hex::decode(
+        corpus_vector("udp-coap-token-options-variable-bit")["packet_hex"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+
+    let encoded = runtime
+        .encode_detailed(&device, Endpoint::Device, PacketFlow::Uplink, &packet)
+        .unwrap();
+
+    assert_eq!(encoded.rule_id().value(), 16);
+}
+
+#[test]
+fn runtime_rejects_missing_profile_values_for_selected_external_rule() {
+    let device = DeviceId::new("prototype-device").unwrap();
+    let runtime = Runtime::new(device.clone(), context(), DeviceProfile::default()).unwrap();
+    let packet = hex::decode(
+        corpus_vector("udp-external-iid-reconstruction")["packet_hex"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+
+    let error = runtime
+        .encode_detailed(&device, Endpoint::Device, PacketFlow::Uplink, &packet)
+        .unwrap_err();
+
+    assert!(matches!(
+        error,
+        RuntimeError::Core(SchcError::InvalidResidue(reason))
+            if reason == "device IID profile value is missing"
+    ));
+}
+
+#[test]
+fn runtime_rejects_external_iid_profile_mismatches_on_encode() {
+    let device = DeviceId::new("prototype-device").unwrap();
+    let packet = hex::decode(
+        corpus_vector("udp-external-iid-reconstruction")["packet_hex"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let cases = [
+        (
+            "device IID",
+            [0, 0, 0, 0, 0, 0, 0, 9],
+            [0, 0, 0, 0, 0, 0, 0, 2],
+            "device IID",
+        ),
+        (
+            "application IID",
+            [0, 0, 0, 0, 0, 0, 0, 1],
+            [0, 0, 0, 0, 0, 0, 0, 10],
+            "application IID",
+        ),
+    ];
+
+    for (label, device_iid, application_iid, expected_name) in cases {
+        let runtime = Runtime::new(
+            device.clone(),
+            context(),
+            DeviceProfile::new(Some(device_iid), Some(application_iid)),
+        )
+        .unwrap();
+        let error = runtime
+            .encode_detailed(&device, Endpoint::Device, PacketFlow::Uplink, &packet)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                RuntimeError::Core(SchcError::InvalidResidue(ref reason))
+                    if reason.contains(expected_name)
+            ),
+            "{label}: unexpected error: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn runtime_allows_no_compression_without_external_profile() {
+    let device = DeviceId::new("prototype-device").unwrap();
+    let runtime = Runtime::new(device.clone(), context(), DeviceProfile::default()).unwrap();
+    let packet = hex::decode(
+        corpus_vector("no-compression-fallback")["packet_hex"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+
+    let encoded = runtime
+        .encode_detailed(&device, Endpoint::Device, PacketFlow::Uplink, &packet)
+        .unwrap();
+
+    assert_eq!(encoded.rule_id().value(), 25);
+}
+
+#[test]
+fn outer_external_iids_match_in_uplink_and_downlink() {
+    let device = DeviceId::new("prototype-device").unwrap();
+    let profile = DeviceProfile::new(Some(iid(1)), Some(iid(2)));
+    for (flow, encode_endpoint, decode_endpoint, packet) in [
+        (
+            PacketFlow::Uplink,
+            Endpoint::Device,
+            Endpoint::Core,
+            outer_external_packet(false),
+        ),
+        (
+            PacketFlow::Downlink,
+            Endpoint::Core,
+            Endpoint::Device,
+            outer_external_packet(true),
+        ),
+    ] {
+        let runtime =
+            Runtime::new(device.clone(), outer_external_context(), profile.clone()).unwrap();
+        let encoded = runtime
+            .encode_detailed(&device, encode_endpoint, flow, &packet)
+            .unwrap();
+        let decoded = runtime
+            .decode_detailed(&device, decode_endpoint, flow, encoded.frame())
+            .unwrap();
+        assert_eq!(decoded.packet(), packet.as_slice());
+    }
+}
+
+#[test]
+fn outer_external_iid_mismatches_fail_independently() {
+    let device = DeviceId::new("prototype-device").unwrap();
+    let packet = outer_external_packet(false);
+    for (profile, expected) in [
+        (DeviceProfile::new(Some(iid(9)), Some(iid(2))), "device IID"),
+        (
+            DeviceProfile::new(Some(iid(1)), Some(iid(9))),
+            "application IID",
+        ),
+    ] {
+        let runtime = Runtime::new(device.clone(), outer_external_context(), profile).unwrap();
+        let error = runtime
+            .encode_detailed(&device, Endpoint::Device, PacketFlow::Uplink, &packet)
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            RuntimeError::Core(SchcError::InvalidResidue(reason))
+                if reason.contains(expected)
+        ));
+    }
+}
+
+#[test]
+fn embedded_external_iids_use_inner_values_and_reversed_direction() {
+    let device = DeviceId::new("prototype-device").unwrap();
+    let packet = embedded_external_packet();
+    let runtime = Runtime::new(
+        device.clone(),
+        embedded_external_context(),
+        DeviceProfile::new(Some(iid(3)), Some(iid(4))),
+    )
+    .unwrap();
+
+    let encoded = runtime
+        .encode_detailed(&device, Endpoint::Core, PacketFlow::Downlink, &packet)
+        .unwrap();
+    let decoded = runtime
+        .decode_detailed(
+            &device,
+            Endpoint::Device,
+            PacketFlow::Downlink,
+            encoded.frame(),
+        )
+        .unwrap();
+
+    assert_eq!(decoded.packet(), packet.as_slice());
+}
+
+#[test]
+fn embedded_external_iid_mismatch_is_rejected_before_rewriting() {
+    let device = DeviceId::new("prototype-device").unwrap();
+    let runtime = Runtime::new(
+        device.clone(),
+        embedded_external_context(),
+        DeviceProfile::new(Some(iid(1)), Some(iid(2))),
+    )
+    .unwrap();
+    let error = runtime
+        .encode_detailed(
+            &device,
+            Endpoint::Core,
+            PacketFlow::Downlink,
+            &embedded_external_packet(),
+        )
+        .unwrap_err();
+
+    assert!(matches!(
+        error,
+        RuntimeError::Core(SchcError::InvalidResidue(reason))
+            if reason.contains("Embedded") && reason.contains("device IID")
+    ));
+}
+
+#[test]
 fn runtime_rejects_wrong_device_and_invalid_paths() {
     let device = DeviceId::new("prototype-device").unwrap();
     let other = DeviceId::new("other-device").unwrap();
@@ -163,4 +370,181 @@ fn ordinary_core_errors_keep_their_typed_source() {
         error,
         RuntimeError::Core(SchcError::NoMatchingRule)
     ));
+}
+
+fn iid(value: u8) -> [u8; 8] {
+    [0, 0, 0, 0, 0, 0, 0, value]
+}
+
+fn external_field(field: &str, bits: usize, target: &str, matching: &str, cda: &str) -> String {
+    format!(
+        r#"{{"field":"{field}","length_bits":{bits},"direction":"bi","target":{target},"mo":"{matching}","cda":"{cda}"}}"#
+    )
+}
+
+fn outer_external_context() -> RuleContext {
+    let fields = [
+        external_field("fid-ipv6-version", 4, "\"06\"", "equal", "not-sent"),
+        external_field("fid-ipv6-trafficclass", 8, "\"00\"", "equal", "not-sent"),
+        external_field("fid-ipv6-flowlabel", 20, "\"000000\"", "equal", "not-sent"),
+        external_field("fid-ipv6-payload-length", 16, "null", "ignore", "compute"),
+        external_field("fid-ipv6-nextheader", 8, "\"11\"", "equal", "not-sent"),
+        external_field("fid-ipv6-hoplimit", 8, "\"40\"", "equal", "not-sent"),
+        external_field(
+            "fid-ipv6-devprefix",
+            64,
+            "\"20010db800000000\"",
+            "equal",
+            "not-sent",
+        ),
+        external_field(
+            "fid-ipv6-deviid",
+            64,
+            "\"0000000000000001\"",
+            "equal",
+            "deviid",
+        ),
+        external_field(
+            "fid-ipv6-appprefix",
+            64,
+            "\"20010db800000000\"",
+            "equal",
+            "not-sent",
+        ),
+        external_field(
+            "fid-ipv6-appiid",
+            64,
+            "\"0000000000000002\"",
+            "equal",
+            "appiid",
+        ),
+        external_field("fid-udp-dev-port", 16, "\"1633\"", "equal", "not-sent"),
+        external_field("fid-udp-app-port", 16, "\"1633\"", "equal", "not-sent"),
+        external_field("fid-udp-length", 16, "null", "ignore", "compute"),
+        external_field("fid-udp-checksum", 16, "null", "ignore", "compute"),
+    ]
+    .join(",");
+    let json = format!(r#"{{"rules":[{{"rule_id":12,"rule_id_length":4,"fields":[{fields}]}}]}}"#);
+    let sid = SidRegistry::load_path(fixture("ietf-schc@2026-05-07.sid")).unwrap();
+    RuleContext::from_json_str(&json, sid).unwrap()
+}
+
+fn outer_external_packet(downlink: bool) -> Vec<u8> {
+    let (source, destination) = if downlink {
+        ("0000000000000002", "0000000000000001")
+    } else {
+        ("0000000000000001", "0000000000000002")
+    };
+    hex::decode(format!(
+        "600000000008114020010db800000000{source}20010db800000000{destination}1633163300087803"
+    ))
+    .unwrap()
+}
+
+fn embedded_external_context() -> RuleContext {
+    let fields = [
+        external_field("fid-ipv6-version", 4, "\"06\"", "equal", "not-sent"),
+        external_field("fid-ipv6-trafficclass", 8, "\"00\"", "equal", "not-sent"),
+        external_field("fid-ipv6-flowlabel", 20, "\"000000\"", "equal", "not-sent"),
+        external_field("fid-ipv6-payload-length", 16, "null", "ignore", "compute"),
+        external_field("fid-ipv6-nextheader", 8, "\"3a\"", "equal", "not-sent"),
+        external_field("fid-ipv6-hoplimit", 8, "\"ff\"", "equal", "not-sent"),
+        external_field(
+            "fid-ipv6-devprefix",
+            64,
+            "\"20010db800000000\"",
+            "equal",
+            "not-sent",
+        ),
+        external_field(
+            "fid-ipv6-deviid",
+            64,
+            "\"0000000000000001\"",
+            "equal",
+            "not-sent",
+        ),
+        external_field(
+            "fid-ipv6-appprefix",
+            64,
+            "\"20010db800000000\"",
+            "equal",
+            "not-sent",
+        ),
+        external_field(
+            "fid-ipv6-appiid",
+            64,
+            "\"0000000000000002\"",
+            "equal",
+            "not-sent",
+        ),
+        external_field("fid-icmpv6-type", 8, "\"01\"", "equal", "not-sent"),
+        external_field("fid-icmpv6-code", 8, "\"04\"", "equal", "not-sent"),
+        external_field("fid-icmpv6-checksum", 16, "null", "ignore", "compute"),
+        external_field("fid-unused", 32, "\"00000000\"", "equal", "not-sent"),
+        external_field("fid-ipv6-version", 4, "\"06\"", "equal", "not-sent"),
+        external_field("fid-ipv6-trafficclass", 8, "\"00\"", "equal", "not-sent"),
+        external_field("fid-ipv6-flowlabel", 20, "\"000000\"", "equal", "not-sent"),
+        external_field("fid-ipv6-payload-length", 16, "null", "ignore", "compute"),
+        external_field("fid-ipv6-nextheader", 8, "\"11\"", "equal", "not-sent"),
+        external_field("fid-ipv6-hoplimit", 8, "\"ff\"", "equal", "not-sent"),
+        external_field(
+            "fid-ipv6-devprefix",
+            64,
+            "\"20010db800000000\"",
+            "equal",
+            "not-sent",
+        ),
+        external_field(
+            "fid-ipv6-deviid",
+            64,
+            "\"0000000000000003\"",
+            "equal",
+            "deviid",
+        ),
+        external_field(
+            "fid-ipv6-appprefix",
+            64,
+            "\"20010db800000000\"",
+            "equal",
+            "not-sent",
+        ),
+        external_field(
+            "fid-ipv6-appiid",
+            64,
+            "\"0000000000000004\"",
+            "equal",
+            "appiid",
+        ),
+        external_field("fid-udp-dev-port", 16, "\"1633\"", "equal", "not-sent"),
+        external_field("fid-udp-app-port", 16, "\"1633\"", "equal", "not-sent"),
+        external_field("fid-udp-length", 16, "null", "ignore", "compute"),
+        external_field("fid-udp-checksum", 16, "null", "ignore", "compute"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, field)| {
+        if index < 14 {
+            field
+        } else {
+            field.replace(
+                "\"direction\":\"bi\"",
+                "\"field_position\":2,\"direction\":\"bi\"",
+            )
+        }
+    })
+    .collect::<Vec<_>>()
+    .join(",");
+    let json = format!(r#"{{"rules":[{{"rule_id":12,"rule_id_length":4,"fields":[{fields}]}}]}}"#);
+    let sid = SidRegistry::load_path(fixture("ietf-schc@2026-05-07.sid")).unwrap();
+    RuleContext::from_json_str(&json, sid).unwrap()
+}
+
+fn embedded_external_packet() -> Vec<u8> {
+    hex::decode(
+        "6000000000383aff20010db8000000000000000000000002\
+         20010db80000000000000000000000010104312600000000\
+         60000000000811ff20010db8000000000000000000000003\
+         20010db800000000000000000000000416331633000877ff",
+    )
+    .unwrap()
 }

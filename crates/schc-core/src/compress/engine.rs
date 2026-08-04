@@ -8,10 +8,12 @@ use crate::packet::{
     Ipv6Packet, UdpDatagram,
 };
 use crate::rule::{
-    Cda, Direction, FieldLength, FieldRef, MatchingOperator, Rule, RuleContext, RuleNature,
+    Cda, Direction, ExternalValueProvider, FieldLength, FieldRef, MatchingOperator, Rule,
+    RuleContext, RuleNature,
 };
 use crate::tree::{Branch, DecisionTree, ParseStep};
 use crate::TargetValue;
+use std::sync::Arc;
 
 /// Compressed SCHC datagram.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -60,6 +62,7 @@ impl core::ops::Index<usize> for CompressedDatagram {
 pub struct Compressor {
     context: RuleContext,
     tree: DecisionTree,
+    provider: Option<Arc<dyn ExternalValueProvider>>,
 }
 
 impl Compressor {
@@ -71,7 +74,29 @@ impl Compressor {
     /// context.
     pub fn new(context: RuleContext) -> Result<Self> {
         let tree = DecisionTree::build(context.rules())?;
-        Ok(Self { context, tree })
+        Ok(Self {
+            context,
+            tree,
+            provider: None,
+        })
+    }
+
+    /// Builds a compressor with a runtime provider for external IID CDAs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the decision tree cannot be built from the rule
+    /// context.
+    pub fn with_external_value_provider(
+        context: RuleContext,
+        provider: Arc<dyn ExternalValueProvider>,
+    ) -> Result<Self> {
+        let tree = DecisionTree::build(context.rules())?;
+        Ok(Self {
+            context,
+            tree,
+            provider: Some(provider),
+        })
     }
 
     /// Compresses one packet.
@@ -117,6 +142,9 @@ impl Compressor {
             .into_iter()
             .min_by_key(|candidate| (candidate.datagram.bit_len, candidate.rule_order))
         {
+            if let Some(error) = candidate.external_error {
+                return Err(error);
+            }
             return Ok(candidate.datagram);
         }
 
@@ -151,6 +179,36 @@ impl Compressor {
             }
         }
         Ok(None)
+    }
+
+    fn validate_external_field(
+        &self,
+        value: &FieldValue,
+        field: &FieldRef,
+        scope: PacketScope,
+        direction: Direction,
+    ) -> Option<SchcError> {
+        let provider = self.provider.as_deref()?;
+        let expected = match provider.value(field, direction, value.bit_len()) {
+            Ok(expected) => expected,
+            Err(error) => return Some(error),
+        };
+        let expected = match FieldValue::from_bytes(expected, value.bit_len()) {
+            Ok(expected) => expected,
+            Err(error) => return Some(error),
+        };
+        if expected == *value {
+            return None;
+        }
+
+        let iid_name = match field {
+            FieldRef::Ipv6("fid-ipv6-deviid") => "device",
+            FieldRef::Ipv6("fid-ipv6-appiid") => "application",
+            _ => "external",
+        };
+        Some(SchcError::InvalidResidue(format!(
+            "packet {iid_name} IID does not match the configured profile in {scope:?} scope"
+        )))
     }
 
     fn traverse(
@@ -191,6 +249,7 @@ impl Compressor {
                             }
                             traversal.candidates.push(Candidate {
                                 rule_order,
+                                external_error: state.external_error.clone(),
                                 datagram: CompressedDatagram {
                                     bytes: writer.to_vec(),
                                     bit_len: writer.bit_len(),
@@ -289,6 +348,12 @@ impl Compressor {
         }
 
         let mut next_state = state.clone();
+        if matches!(branch.action, Cda::DeviceIid | Cda::AppIid) {
+            let field_direction = effective_direction(direction, scope);
+            next_state.external_error = next_state.external_error.or_else(|| {
+                self.validate_external_field(&field, &branch.parse.field, scope, field_direction)
+            });
+        }
         write_residue(&mut next_state.residue, &field, branch, &match_result)?;
         if let FieldRef::Coap("fid-coap-tkl") = branch.parse.field {
             let token_length = usize::try_from(field.to_u64()?)
@@ -447,6 +512,7 @@ struct CompressionState {
     lengths: LengthResolver,
     coap_option_ordinals: Vec<usize>,
     scope: PacketScope,
+    external_error: Option<SchcError>,
 }
 
 impl Default for CompressionState {
@@ -457,6 +523,7 @@ impl Default for CompressionState {
             lengths: LengthResolver::default(),
             coap_option_ordinals: Vec::new(),
             scope: PacketScope::Outer,
+            external_error: None,
         }
     }
 }
@@ -464,6 +531,7 @@ impl Default for CompressionState {
 #[derive(Debug)]
 struct Candidate {
     rule_order: usize,
+    external_error: Option<SchcError>,
     datagram: CompressedDatagram,
 }
 
@@ -630,6 +698,7 @@ fn no_compression_candidate(
     }
     Ok(Candidate {
         rule_order,
+        external_error: None,
         datagram: CompressedDatagram {
             bytes: writer.to_vec(),
             bit_len: writer.bit_len(),
@@ -770,11 +839,7 @@ fn extract_field(
     state: &CompressionState,
 ) -> Result<FieldValue> {
     let source = crate::packet::traversal::packet_for_scope(packet, scope)?;
-    let source_direction = if scope == PacketScope::Embedded {
-        reverse_direction(direction)
-    } else {
-        direction
-    };
+    let source_direction = effective_direction(direction, scope);
     match &parse.field {
         FieldRef::Ipv6(name) => extract_ipv6_field(&source, source_direction, name),
         FieldRef::Udp(name) => {
@@ -859,6 +924,14 @@ fn reverse_direction(direction: Direction) -> Direction {
     match direction {
         Direction::Up => Direction::Down,
         Direction::Down => Direction::Up,
+    }
+}
+
+fn effective_direction(direction: Direction, scope: PacketScope) -> Direction {
+    if scope == PacketScope::Embedded {
+        reverse_direction(direction)
+    } else {
+        direction
     }
 }
 

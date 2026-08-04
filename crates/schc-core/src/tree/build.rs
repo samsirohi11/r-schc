@@ -88,6 +88,7 @@ fn branch_groups<'rule>(
         if let Some(group) = groups.iter_mut().find(|group| {
             group.parse.field == field_rule.field
                 && group.parse.length == field_rule.length
+                && group.parse.entry_index == field_rule.entry_index
                 && group.field_position == field_rule.field_position
                 && group.direction == field_rule.direction
                 && group.target == field_rule.target
@@ -124,6 +125,7 @@ fn branch_sort_key(field_rule: &FieldRule, next_field: Option<&FieldRef>) -> Vec
     let mut key = Vec::new();
     push_field_ref(&mut key, &field_rule.field);
     key.extend_from_slice(&field_rule.field_position.to_be_bytes());
+    key.extend_from_slice(&field_rule.entry_index.to_be_bytes());
     push_field_length(&mut key, &field_rule.length);
     push_direction(&mut key, field_rule.direction);
     push_target(&mut key, &field_rule.target);

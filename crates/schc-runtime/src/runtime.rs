@@ -73,6 +73,11 @@ pub struct Runtime {
 impl Runtime {
     /// Builds a one-device runtime from a loaded rule context and profile.
     ///
+    /// The profile provider is shared by compression and decompression.
+    /// Compression validates only external IID CDAs on the rule selected for
+    /// the packet, using the extracted field scope and effective direction.
+    /// Embedded IPv6 fields therefore use the reversed inner direction.
+    ///
     /// # Errors
     ///
     /// Returns a wrapped core error when compressor or decompressor
@@ -82,11 +87,12 @@ impl Runtime {
         rule_context: RuleContext,
         profile: DeviceProfile,
     ) -> Result<Self, RuntimeError> {
-        let compressor = Compressor::new(rule_context.clone()).map_err(map_core_error)?;
-        let provider = DeviceBoundProvider { profile };
-        let decompressor =
-            Decompressor::with_external_value_provider(rule_context, Arc::new(provider))
+        let provider: Arc<dyn ExternalValueProvider> = Arc::new(DeviceBoundProvider { profile });
+        let compressor =
+            Compressor::with_external_value_provider(rule_context.clone(), provider.clone())
                 .map_err(map_core_error)?;
+        let decompressor = Decompressor::with_external_value_provider(rule_context, provider)
+            .map_err(map_core_error)?;
         Ok(Self {
             device_id,
             compressor,
@@ -105,7 +111,8 @@ impl Runtime {
     /// # Errors
     ///
     /// Returns a typed runtime error for a wrong device, invalid endpoint path,
-    /// unsupported fragmentation, non-canonical core output, or a core failure.
+    /// selected-rule external IID profile mismatch, unsupported fragmentation,
+    /// non-canonical core output, or a core failure.
     pub fn encode_detailed(
         &self,
         device: &DeviceId,
@@ -217,9 +224,11 @@ impl ExternalValueProvider for DeviceBoundProvider {
         _direction: Direction,
         bit_len: usize,
     ) -> schc_core::Result<Vec<u8>> {
-        let value = match field {
-            FieldRef::Ipv6("fid-ipv6-deviid") => self.profile.device_iid().copied(),
-            FieldRef::Ipv6("fid-ipv6-appiid") => self.profile.application_iid().copied(),
+        let (name, value) = match field {
+            FieldRef::Ipv6("fid-ipv6-deviid") => ("device", self.profile.device_iid().copied()),
+            FieldRef::Ipv6("fid-ipv6-appiid") => {
+                ("application", self.profile.application_iid().copied())
+            }
             _ => {
                 return Err(SchcError::InvalidResidue(
                     "unsupported external IID field".to_owned(),
@@ -227,9 +236,9 @@ impl ExternalValueProvider for DeviceBoundProvider {
             }
         };
         let Some(value) = value else {
-            return Err(SchcError::InvalidResidue(
-                "external IID profile value is missing".to_owned(),
-            ));
+            return Err(SchcError::InvalidResidue(format!(
+                "{name} IID profile value is missing"
+            )));
         };
         if bit_len != IID_BITS {
             return Err(SchcError::InvalidResidue(format!(
