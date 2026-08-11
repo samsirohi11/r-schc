@@ -58,6 +58,28 @@ fn json_rules_parse_nature_and_option_number_fields() {
 }
 
 #[test]
+fn json_null_and_numeric_zero_targets_remain_distinct() {
+    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
+    let json = r#"
+    {
+      "rules": [{
+        "rule_id": 1,
+        "rule_id_length": 4,
+        "fields": [
+          { "field": "fid-ipv6-trafficclass", "length_bits": 8, "direction": "bi", "target": null, "mo": "ignore", "cda": "value-sent" },
+          { "field": "fid-ipv6-hoplimit", "length_bits": 8, "direction": "bi", "target": "00", "mo": "equal", "cda": "not-sent" }
+        ]
+      }]
+    }
+    "#;
+
+    let context = RuleContext::from_json_str(json, registry).unwrap();
+    let fields = context.rules().rules()[0].fields();
+    assert_eq!(fields[0].target, TargetValue::None);
+    assert_eq!(fields[1].target, TargetValue::Bytes(vec![0]));
+}
+
+#[test]
 fn json_management_nature_alias_and_exact_rule_lookup_are_supported() {
     for nature in ["management", "nature-management"] {
         let registry = SidRegistry::load_path(sid_fixture()).unwrap();
