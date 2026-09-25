@@ -16,7 +16,7 @@ use schc_core::{
 fn sid_fixture() -> &'static str {
     concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/core/ietf-schc@2026-05-07.sid"
+        "/../../fixtures/core/ietf-schc@2026-09-22.sid"
     )
 }
 
@@ -35,7 +35,7 @@ fn sid_cbor(identifier: &str) -> ciborium::value::Value {
 /// The second uses `mo-msb` with a matching-operator parameter at key 13 and `cda-lsb`.
 fn coreconf_rule() -> ciborium::value::Value {
     map(vec![(
-        int(2574),
+        sid_cbor("/ietf-schc:schc"),
         map(vec![(
             int(23),
             array(vec![map(vec![
@@ -115,7 +115,7 @@ fn loads_ietf_schc_coreconf_field_key_layout() {
 fn canonical_sid_coreconf_loads_management_nature_with_current_field_keys() {
     let registry = SidRegistry::load_path(sid_fixture()).unwrap();
     let root = map(vec![(
-        int(2574),
+        sid_cbor("/ietf-schc:schc"),
         map(vec![(
             int(23),
             array(vec![map(vec![
@@ -164,7 +164,7 @@ fn coreconf_field_length_function_uses_key_5_and_6() {
     // field-length-value.
     // This verifies that key 5 carries the length and key 6 is the optional length-value.
     let root = map(vec![(
-        int(2574),
+        sid_cbor("/ietf-schc:schc"),
         map(vec![(
             int(23),
             array(vec![map(vec![
@@ -552,7 +552,10 @@ fn non_contiguous_index_rules() -> ciborium::value::Value {
         })
         .collect::<Vec<_>>();
 
-    map(vec![(int(2574), map(vec![(int(23), array(fields))]))])
+    map(vec![(
+        sid_cbor("/ietf-schc:schc"),
+        map(vec![(int(23), array(fields))]),
+    )])
 }
 
 #[test]
@@ -615,7 +618,7 @@ fn coreconf_field_identity_forms_are_validated() {
         (
             "missing field identity forms",
             map(vec![(
-                int(2574),
+                sid_cbor("/ietf-schc:schc"),
                 map(vec![(
                     int(23),
                     array(vec![map(vec![
@@ -679,7 +682,7 @@ struct UniversalField {
 
 fn rule_with_fields(fields: Vec<ciborium::value::Value>) -> ciborium::value::Value {
     map(vec![(
-        int(2574),
+        sid_cbor("/ietf-schc:schc"),
         map(vec![(
             int(23),
             array(vec![map(vec![

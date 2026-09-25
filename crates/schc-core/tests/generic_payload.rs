@@ -5,7 +5,7 @@ use schc_core::{
 fn registry() -> SidRegistry {
     SidRegistry::load_path(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/core/ietf-schc@2026-05-07.sid"
+        "/../../fixtures/core/ietf-schc@2026-09-22.sid"
     ))
     .unwrap()
 }
@@ -194,6 +194,21 @@ fn generic_udp_context() -> RuleContext {
     context(&fields.join(","))
 }
 
+fn generic_udp_remaining_context() -> RuleContext {
+    let mut fields = ipv6("11", "40", 1);
+    fields.extend(udp(1));
+    fields.push(field(
+        "fid-payload",
+        r#"{"type":"remaining"}"#,
+        1,
+        "bi",
+        "null",
+        "ignore",
+        "value-sent",
+    ));
+    context(&fields.join(","))
+}
+
 fn generic_udp_fixed_payload_context(bits: usize) -> RuleContext {
     let mut fields = ipv6("11", "40", 1);
     fields.extend(udp(1));
@@ -365,6 +380,48 @@ fn top_level_udp_generic_payload_round_trips_bit_exactly() {
         restored, packet,
         "top-level UDP generic payload: reconstructed packet changed"
     );
+}
+
+#[test]
+fn top_level_udp_fl_remaining_round_trips_without_a_length_prefix() {
+    let packet = hex::decode(
+        "60000000000d114020010db8000000000000000000000001\
+         20010db800000000000000000000000216331633000d3427\
+         68656c6c6f",
+    )
+    .unwrap();
+    let compressed = Compressor::new(generic_udp_remaining_context())
+        .unwrap()
+        .compress(Direction::Up, &packet)
+        .unwrap();
+
+    assert_eq!(compressed.bit_len(), 44);
+    let restored = Decompressor::new(generic_udp_remaining_context())
+        .unwrap()
+        .decompress_with_bit_len(Position::Core, compressed.bytes(), compressed.bit_len())
+        .unwrap();
+    assert_eq!(restored, packet);
+}
+
+#[test]
+fn legacy_any_length_type_is_rejected() {
+    let mut fields = ipv6("11", "40", 1);
+    fields.extend(udp(1));
+    fields.push(field(
+        "fid-payload",
+        r#"{"type":"any"}"#,
+        1,
+        "bi",
+        "null",
+        "ignore",
+        "value-sent",
+    ));
+    let json = format!(
+        r#"{{"rules":[{{"rule_id":7,"rule_id_length":4,"fields":[{}]}}]}}"#,
+        fields.join(",")
+    );
+
+    assert!(RuleContext::from_json_str(&json, registry()).is_err());
 }
 
 #[test]

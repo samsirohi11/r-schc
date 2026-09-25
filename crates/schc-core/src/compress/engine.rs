@@ -492,7 +492,7 @@ fn field_position_applies(
 
 fn resolve_field_bit_len(length: &FieldLength, state: &CompressionState) -> Result<Option<usize>> {
     match length {
-        FieldLength::VariableBytes | FieldLength::VariableBits => Ok(None),
+        FieldLength::VariableBytes | FieldLength::VariableBits | FieldLength::Remaining => Ok(None),
         length => state.lengths.resolve(length, &state.fields).map(Some),
     }
 }

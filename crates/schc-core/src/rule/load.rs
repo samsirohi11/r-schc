@@ -24,6 +24,7 @@ struct RuleFile {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct JsonRule {
     rule_id: u64,
     rule_id_length: usize,
@@ -61,6 +62,7 @@ enum JsonLength {
     Variable {
         unit: JsonLengthUnit,
     },
+    Remaining,
     FunctionSid {
         sid: u64,
     },
@@ -92,23 +94,7 @@ impl RuleContext {
         let mut rules = Vec::with_capacity(file.rules.len());
 
         for (rule_index, json_rule) in file.rules.into_iter().enumerate() {
-            if json_rule.rule_id_length == 0 || json_rule.rule_id_length > 64 {
-                return Err(SchcError::InvalidRule {
-                    rule_index,
-                    reason: format!("rule_id_length {} is invalid", json_rule.rule_id_length),
-                });
-            }
-            if json_rule.rule_id_length < 64
-                && json_rule.rule_id >= (1_u64 << json_rule.rule_id_length)
-            {
-                return Err(SchcError::InvalidRule {
-                    rule_index,
-                    reason: format!(
-                        "rule_id {} does not fit in {} bits",
-                        json_rule.rule_id, json_rule.rule_id_length
-                    ),
-                });
-            }
+            validate_rule_id(rule_index, json_rule.rule_id, json_rule.rule_id_length)?;
 
             let mut fields = Vec::with_capacity(json_rule.fields.len());
             for (entry_index, json_field) in json_rule.fields.into_iter().enumerate() {
@@ -152,13 +138,34 @@ impl RuleContext {
                 "trailing bytes after the CORECONF rule document".to_owned(),
             ));
         }
-        let envelope = required_map_value(&root, 2574)
-            .map_err(|reason| SchcError::Cbor(format!("missing CORECONF root 2574: {reason}")))?;
+        let root_sid = sid_registry
+            .sid("/ietf-schc:schc")
+            .map_err(|error| SchcError::Cbor(format!("missing CORECONF root SID: {error}")))?;
+        let envelope = required_map_value(&root, i128::from(root_sid)).map_err(|reason| {
+            SchcError::Cbor(format!(
+                "missing CORECONF root /ietf-schc:schc (SID {root_sid}): {reason}"
+            ))
+        })?;
         let rule_values = required_array(envelope, 23)
             .map_err(|reason| SchcError::Cbor(format!("invalid rule list key 23: {reason}")))?;
+        let action_key = cbor_rule_member_key(&sid_registry, "/ietf-schc:schc/rule/action");
+        let action_value_key =
+            cbor_rule_member_key(&sid_registry, "/ietf-schc:schc/rule/action-value");
         let mut rules = Vec::with_capacity(rule_values.len());
 
         for (rule_index, rule_value) in rule_values.iter().enumerate() {
+            if action_key.is_some_and(|key| map_value(rule_value, key).is_some()) {
+                return Err(SchcError::InvalidRule {
+                    rule_index,
+                    reason: "explicit rule action is unsupported".to_owned(),
+                });
+            }
+            if action_value_key.is_some_and(|key| map_value(rule_value, key).is_some()) {
+                return Err(SchcError::InvalidRule {
+                    rule_index,
+                    reason: "rule action-value is unsupported".to_owned(),
+                });
+            }
             let rule_id_length =
                 required_usize(rule_value, 1).map_err(|reason| SchcError::InvalidRule {
                     rule_index,
@@ -282,13 +289,13 @@ fn rule_id_collision(earlier: RuleId, later: RuleId) -> Option<(RuleId, RuleId)>
 }
 
 fn validate_rule_id(rule_index: usize, rule_id: u64, rule_id_length: usize) -> Result<()> {
-    if rule_id_length == 0 || rule_id_length > 64 {
+    if rule_id_length == 0 || rule_id_length > 32 {
         return Err(SchcError::InvalidRule {
             rule_index,
             reason: format!("rule_id_length {rule_id_length} is invalid"),
         });
     }
-    if rule_id_length < 64 && rule_id >= (1_u64 << rule_id_length) {
+    if rule_id >= (1_u64 << rule_id_length) {
         return Err(SchcError::InvalidRule {
             rule_index,
             reason: format!("rule_id {rule_id} does not fit in {rule_id_length} bits"),
@@ -337,6 +344,15 @@ fn cbor_rule_nature(
             reason: format!("unsupported rule nature SID {sid} identifier {other}"),
         }),
     }
+}
+
+/// Resolves a rule child to its relative SID key when the registry
+/// contains both the rule and child paths. Older SID registries lack Action
+/// paths, so these optional checks are skipped for those registries.
+fn cbor_rule_member_key(sid_registry: &SidRegistry, identifier: &str) -> Option<i128> {
+    let rule_sid = sid_registry.sid("/ietf-schc:schc/rule").ok()?;
+    let member_sid = sid_registry.sid(identifier).ok()?;
+    i128::from(member_sid).checked_sub(i128::from(rule_sid))
 }
 
 /// Returns true when `field` is a field identity the core can compute.
@@ -450,7 +466,10 @@ fn validate_field_rule(rule_index: usize, field: &FieldRule) -> Result<()> {
 fn payload_length_is_supported(field: &FieldRule) -> bool {
     !matches!(field.field, FieldRef::Payload)
         || matches!(&field.length, FieldLength::FixedBits(bits) if *bits % 8 == 0)
-        || matches!(&field.length, FieldLength::VariableBytes)
+        || matches!(
+            &field.length,
+            FieldLength::VariableBytes | FieldLength::Remaining
+        )
         || (field.action == Cda::Lsb && matches!(&field.length, FieldLength::VariableBits))
         || matches!(
             &field.length,
@@ -541,6 +560,7 @@ fn json_field_length(
             }),
             None,
         ) => Ok(FieldLength::VariableBits),
+        (Some(JsonLength::Remaining), None) => Ok(FieldLength::Remaining),
         (Some(JsonLength::FunctionSid { sid }), None) => Ok(FieldLength::FunctionSid(*sid)),
         (None, Some(bits)) => Ok(FieldLength::FixedBits(bits)),
         (Some(_), Some(_)) => Err(invalid_field(
@@ -601,6 +621,17 @@ fn normalize_cbor_fields(rule_index: usize, fields: &mut [FieldRule]) -> Result<
         }
     }
     fields.sort_by_key(|field| field.entry_index);
+    if let Some(entry_index) = fields
+        .iter()
+        .position(|field| matches!(field.length, FieldLength::Remaining))
+        .and_then(|index| (index + 1 != fields.len()).then_some(fields[index].entry_index))
+    {
+        return Err(invalid_field(
+            rule_index,
+            entry_index,
+            "fl-remaining is only valid for the final compression entry".to_owned(),
+        ));
+    }
     Ok(())
 }
 
@@ -813,6 +844,7 @@ fn field_length_function(
     };
     match identifier {
         "fl-token-length" => Ok(FieldLength::TokenLength),
+        "fl-remaining" => Ok(FieldLength::Remaining),
         "fl-variable" => Ok(FieldLength::VariableBytes),
         "fl-variable-bits" => Ok(FieldLength::VariableBits),
         "fl-length-bytes" => Ok(FieldLength::FromPreviousField {
@@ -1164,6 +1196,9 @@ fn value_to_usize(value: &Value) -> core::result::Result<usize, String> {
 }
 
 fn value_to_u64(value: &Value) -> core::result::Result<u64, String> {
+    if let Value::Tag(45, boxed) = value {
+        return value_to_u64(boxed);
+    }
     let Value::Integer(integer) = value else {
         return Err("value is not an integer".to_owned());
     };

@@ -9,6 +9,7 @@
 //! of the IETF SCHC SID file (string, array, and object values of the optional
 //! `type` field).
 
+use ciborium::value::Value as CborValue;
 use schc_core::{
     Cda, Decompressor, DirectionSelector, FieldLength, FieldRef, MatchingOperator, Position,
     RuleContext, SchcError, SidRegistry,
@@ -17,7 +18,7 @@ use schc_core::{
 fn ietf_schc_sid_fixture() -> &'static str {
     concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/core/ietf-schc@2026-05-07.sid"
+        "/../../fixtures/core/ietf-schc@2026-09-22.sid"
     )
 }
 
@@ -88,7 +89,7 @@ fn assert_cbor_rule_loads_ietf_schc_sid_icmpv6_identifier() {
     let registry = SidRegistry::load_path(ietf_schc_sid_fixture()).unwrap();
     // The canonical field SID resolves to `fid-icmpv6-identifier`.
     let root = map(vec![(
-        int(2574),
+        sid_value(&registry, "/ietf-schc:schc"),
         map(vec![(
             int(23),
             array(vec![map(vec![
@@ -136,7 +137,7 @@ fn cbor_rule_rejects_ietf_schc_sid_cda_on_wrong_field() {
     // The canonical `cda-appiid` SID is valid only for
     // `fid-ipv6-appiid`, not the IPv6 Version field used by this probe.
     let root = map(vec![(
-        int(2574),
+        sid_value(&registry, "/ietf-schc:schc"),
         map(vec![(
             int(23),
             array(vec![map(vec![
@@ -242,6 +243,109 @@ fn decompress_rejects_unsupported_field_length_function_sid() {
         message.contains("9999"),
         "error must name the unsupported SID, got: {message}"
     );
+}
+
+/// Loads the current 2026-09-22 envelope and `fl-remaining` identity directly.
+///
+/// The root SID is intentionally relocated. This guards the loader boundary
+/// against introducing a fixed root or requiring a pre-load `SoR` rewrite.
+#[test]
+fn current_sid_root_and_fl_remaining_load_without_rewriting() {
+    let sid_json = r#"
+    {"ietf-sid-file:sid-file":{"module-name":"ietf-schc","item":[
+      {"namespace":"data","identifier":"/ietf-schc:schc","sid":2800},
+      {"namespace":"identity","identifier":"fid-ipv6-version","sid":2590},
+      {"namespace":"identity","identifier":"di-bidirectional","sid":2562},
+      {"namespace":"identity","identifier":"fl-remaining","sid":2567},
+      {"namespace":"identity","identifier":"mo-equal","sid":2551},
+      {"namespace":"identity","identifier":"cda-not-sent","sid":2555}
+    ]}}
+    "#;
+    let registry = SidRegistry::from_json_str(sid_json).expect("current SID JSON");
+    let root = map(vec![(
+        int(2800),
+        map(vec![(
+            int(23),
+            array(vec![map(vec![
+                (int(1), int(4)),
+                (int(2), int(1)),
+                (
+                    int(23),
+                    array(vec![map(vec![
+                        (int(1), int(0)),
+                        (int(2), sid_value(&registry, "fid-ipv6-version")),
+                        (
+                            int(5),
+                            CborValue::Tag(45, Box::new(sid_value(&registry, "fl-remaining"))),
+                        ),
+                        (int(7), sid_value(&registry, "di-bidirectional")),
+                        (int(8), int(1)),
+                        (int(9), target_list(vec![bytes(&[0x06])])),
+                        (int(12), sid_value(&registry, "mo-equal")),
+                        (int(16), sid_value(&registry, "cda-not-sent")),
+                    ])]),
+                ),
+            ])]),
+        )]),
+    )]);
+    let mut sor = Vec::new();
+    ciborium::ser::into_writer(&root, &mut sor).expect("current SoR");
+
+    let context = RuleContext::from_cbor_slice(&sor, registry).expect("current SoR loads");
+    let field = &context.rules().rules()[0].fields()[0];
+    assert_eq!(field.length, FieldLength::Remaining);
+}
+
+/// Rule-level Action fields in the 2026-09-22 YANG SID map are rejected by
+/// their relative SIDs, including explicit action-forward and an empty list.
+#[test]
+fn cbor_rejects_explicit_rule_action_and_action_values() {
+    let registry = SidRegistry::load_path(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/core/ietf-schc@2026-09-22.sid"
+    ))
+    .unwrap();
+    let rule_sid = registry.sid("/ietf-schc:schc/rule").unwrap();
+
+    for (member_path, member_value, expected_reason) in [
+        (
+            "/ietf-schc:schc/rule/action",
+            int(i128::from(registry.sid("action-forward").unwrap())),
+            "explicit rule action is unsupported",
+        ),
+        (
+            "/ietf-schc:schc/rule/action-value",
+            array(vec![]),
+            "rule action-value is unsupported",
+        ),
+    ] {
+        let member_sid = registry.sid(member_path).unwrap();
+        let member_key = i128::from(member_sid) - i128::from(rule_sid);
+        let root = map(vec![(
+            sid_value(&registry, "/ietf-schc:schc"),
+            map(vec![(
+                int(23),
+                array(vec![map(vec![
+                    (int(1), int(4)),
+                    (int(2), int(1)),
+                    (int(member_key), member_value.clone()),
+                    (int(23), array(vec![])),
+                ])]),
+            )]),
+        )]);
+        let mut cbor = Vec::new();
+        ciborium::ser::into_writer(&root, &mut cbor).unwrap();
+
+        let error = RuleContext::from_cbor_slice(&cbor, registry.clone()).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                SchcError::InvalidRule { rule_index: 0, reason }
+                    if reason == expected_reason
+            ),
+            "{member_path} should be rejected, got {error}"
+        );
+    }
 }
 
 fn error_reason(error: &SchcError) -> String {

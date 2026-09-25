@@ -3,7 +3,7 @@ use schc_runtime::{DeviceId, DeviceProfile, Node, NodeRole, Runtime};
 
 pub fn sid_registry() -> SidRegistry {
     SidRegistry::load_path(format!(
-        "{}/../../fixtures/core/ietf-schc@2026-05-07.sid",
+        "{}/../../fixtures/core/ietf-schc@2026-09-22.sid",
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap()

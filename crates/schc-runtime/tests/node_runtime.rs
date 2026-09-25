@@ -1,8 +1,31 @@
 mod support;
 
 use schc_core::RuleId;
-use schc_runtime::NodeRole;
+use schc_runtime::{
+    DeviceId, DeviceIdError, DeviceProfile, Endpoint, FrameError, IidKind, Node, NodeRole,
+    Operation, PacketFlow, ProfileError, Runtime, RuntimeError, SchcFrame,
+};
 use support::{context, downlink_packet, management_packet, node};
+
+fn assert_send_sync<T: Send + Sync>() {}
+
+#[test]
+fn public_runtime_values_are_send_and_sync() {
+    assert_send_sync::<Runtime>();
+    assert_send_sync::<Node>();
+    assert_send_sync::<NodeRole>();
+    assert_send_sync::<DeviceId>();
+    assert_send_sync::<DeviceProfile>();
+    assert_send_sync::<SchcFrame>();
+    assert_send_sync::<Endpoint>();
+    assert_send_sync::<PacketFlow>();
+    assert_send_sync::<RuntimeError>();
+    assert_send_sync::<FrameError>();
+    assert_send_sync::<ProfileError>();
+    assert_send_sync::<DeviceIdError>();
+    assert_send_sync::<IidKind>();
+    assert_send_sync::<Operation>();
+}
 
 #[test]
 fn node_roles_have_only_their_valid_link_paths() {

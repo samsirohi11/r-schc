@@ -16,17 +16,8 @@ SCHC fragmentation and reassembly are not implemented.
 
 See [Architecture](docs/ARCHITECTURE.md) for dependency direction and crate boundaries.
 
-## CLI
-
-Run the help command from the workspace.
-
-```sh
-cargo run --locked -p schc-cli --bin r-schc -- --help
-```
-
-See [CLI documentation](docs/CLI.md) for rule inputs, position and direction semantics, stable output, UDP mode, and Linux TUN mode.
-
-The complete Linux namespace, TUN, and aiocoap smoke demo is documented in the [coap-tun runbook](demo/coap-tun/README.md).
+For build instructions, CLI examples, supported endpoint modes, and the
+CoAP-over-TUN smoke demo, see the [CLI and demo guide](docs/CLI.md).
 
 ## Build and validation
 
@@ -37,6 +28,21 @@ cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace --all-targets --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
+```
+
+## Optional core fixture regeneration
+
+Builds and tests load the checked-in `fixtures/core/core.sor`.
+To regenerate it after editing `core.json`, use a compatible
+`rule2sor` source checkout and write to a temporary directory first:
+
+```sh
+tmpdir=$(mktemp -d)
+PYTHONPATH=/path/to/rule2sor python3 -m rule2sor.cli \
+  fixtures/core/core.json \
+  --sid fixtures/core/ietf-schc@2026-09-22.sid \
+  --output "$tmpdir/core.sor" --quiet
+cmp "$tmpdir/core.sor" fixtures/core/core.sor
 ```
 
 ## License

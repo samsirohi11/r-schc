@@ -209,7 +209,7 @@
       },
       {
         "FID": "PAYLOAD",
-        "FL": "var",
+        "FL": "fl-remaining",
         "FP": 1,
         "DI": "BI",
         "TV": "",
@@ -482,7 +482,7 @@
       },
       {
         "FID": "PAYLOAD",
-        "FL": "var_bit",
+        "FL": "fl-remaining",
         "FP": 1,
         "DI": "BI",
         "TV": "abcdefghijklmn",
@@ -624,7 +624,7 @@
       },
       {
         "FID": "PAYLOAD",
-        "FL": "var",
+        "FL": "fl-remaining",
         "FP": 1,
         "DI": "BI",
         "TV": "",
@@ -1689,7 +1689,7 @@
       },
       {
         "FID": "PAYLOAD",
-        "FL": "var",
+        "FL": "fl-remaining",
         "FP": 1,
         "DI": "BI",
         "TV": "",

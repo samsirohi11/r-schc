@@ -164,6 +164,7 @@ fn push_field_length(output: &mut Vec<u8>, length: &FieldLength) {
         FieldLength::VariableBytes => output.push(1),
         FieldLength::VariableBits => output.push(2),
         FieldLength::TokenLength => output.push(3),
+        FieldLength::Remaining => output.push(6),
         FieldLength::FromPreviousField { entry_index, unit } => {
             output.push(4);
             output.extend_from_slice(&entry_index.to_be_bytes());

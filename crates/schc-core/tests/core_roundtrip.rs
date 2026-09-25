@@ -298,7 +298,7 @@ fn nonzero_padding_is_typed_and_identifies_padding() {
 fn sid_fixture() -> &'static str {
     concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/core/ietf-schc@2026-05-07.sid"
+        "/../../fixtures/core/ietf-schc@2026-09-22.sid"
     )
 }
 
@@ -320,7 +320,7 @@ fn canonical_context() -> RuleContext {
 fn canonical_sid_fixture() -> &'static str {
     concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/core/ietf-schc@2026-05-07.sid"
+        "/../../fixtures/core/ietf-schc@2026-09-22.sid"
     )
 }
 

@@ -192,7 +192,7 @@ fn start_pair() -> Result<(Topology, ChildPair, String, String), String> {
 
 fn spawn_node(role: &str, topology: &Topology, operation_limit: usize) -> io::Result<Child> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let sid = manifest.join("../../fixtures/core/ietf-schc@2026-05-07.sid");
+    let sid = manifest.join("../../fixtures/core/ietf-schc@2026-09-22.sid");
     let sor = manifest.join("../../fixtures/core/core.sor");
     let (link_bind, link_peer, packet_ingress_bind, packet_output_peer) = match role {
         "device" => (
@@ -295,7 +295,7 @@ fn fixture_paths() -> (String, String) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     (
         manifest
-            .join("../../fixtures/core/ietf-schc@2026-05-07.sid")
+            .join("../../fixtures/core/ietf-schc@2026-09-22.sid")
             .to_str()
             .expect("fixture path is UTF-8")
             .to_owned(),
@@ -393,7 +393,7 @@ fn assert_detailed_inspect_output(output: &std::process::Output) {
         "└── entry=4 field=ipv6:fid-ipv6-nextheader length=8b position=1 direction=bi target=0x3a match=equal cda=not-sent",
     );
     assert_nested(
-        "└── entry=22 field=payload length=variable-bytes position=1 direction=bi target=0x match=ignore cda=value-sent",
+        "└── entry=22 field=payload length=remaining position=1 direction=bi target=0x match=ignore cda=value-sent",
     );
     assert_nested(
         "└── entry=20 field=coap-option:11 length=variable-bytes position=1 direction=up target=mapping=[0x63,0x73] match=mapping cda=mapping-sent",
@@ -402,7 +402,7 @@ fn assert_detailed_inspect_output(output: &std::process::Output) {
         "└── entry=21 field=coap-option:12 length=variable-bits position=1 direction=up target=mapping=[0x8d,0x8e] match=mapping cda=mapping-sent",
     );
     assert_nested(
-        "└── entry=14 field=payload length=variable-bits position=1 direction=bi target=0x6162636465666768696a6b6c6d6e match=msb:8 cda=lsb",
+        "└── entry=14 field=payload length=remaining position=1 direction=bi target=0x6162636465666768696a6b6c6d6e match=msb:8 cda=lsb",
     );
     assert_nested(
         "└── entry=7 field=ipv6:fid-ipv6-deviid length=64b position=1 direction=bi target=0x0000000000000001 match=equal cda=device-iid",
@@ -500,7 +500,7 @@ fn two_processes_ignore_malformed_packets_and_exchange_exact_ipv6_packets_in_bot
     assert!(core.stderr.contains("drop operation=outbound"));
     assert!(device
         .stderr
-        .contains("operation=outbound rule=16/8 received=61 sent=9"));
+        .contains("operation=outbound rule=16/8 received=61 sent=8"));
     assert!(device
         .stderr
         .contains("operation=inbound rule=21/8 received=1 sent=96"));
@@ -509,7 +509,7 @@ fn two_processes_ignore_malformed_packets_and_exchange_exact_ipv6_packets_in_bot
         .contains("operation=outbound rule=21/8 received=96 sent=1"));
     assert!(core
         .stderr
-        .contains("operation=inbound rule=16/8 received=9 sent=61"));
+        .contains("operation=inbound rule=16/8 received=8 sent=61"));
 }
 
 #[test]

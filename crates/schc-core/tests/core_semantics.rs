@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 fn registry() -> SidRegistry {
     SidRegistry::load_path(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/core/ietf-schc@2026-05-07.sid"
+        "/../../fixtures/core/ietf-schc@2026-09-22.sid"
     ))
     .unwrap()
 }

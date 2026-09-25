@@ -68,7 +68,7 @@ PYTHON_BIN=$(command -v python3)
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 REPO_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd -P)
 BINARY="$REPO_DIR/target/release/r-schc"
-SID="$REPO_DIR/fixtures/core/ietf-schc@2026-05-07.sid"
+SID="$REPO_DIR/fixtures/core/ietf-schc@2026-09-22.sid"
 SOR="$REPO_DIR/fixtures/core/core.sor"
 REQUIREMENTS="$SCRIPT_DIR/requirements.txt"
 CLIENT_SCRIPT="$SCRIPT_DIR/client.py"

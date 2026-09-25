@@ -8,7 +8,7 @@ use schc_core::{
 fn sid_fixture() -> &'static str {
     concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/core/ietf-schc@2026-05-07.sid"
+        "/../../fixtures/core/ietf-schc@2026-09-22.sid"
     )
 }
 
@@ -55,6 +55,27 @@ fn json_rules_parse_nature_and_option_number_fields() {
     assert_eq!(rule.fields()[0].field, FieldRef::CoapOption { number: 17 });
     assert_eq!(rule.fields()[0].direction, DirectionSelector::Down);
     assert_eq!(rule.fields()[1].field, FieldRef::Payload);
+}
+
+#[test]
+fn json_rule_rejects_explicit_rule_action_and_action_values() {
+    let registry = SidRegistry::load_path(sid_fixture()).unwrap();
+    for (label, member) in [
+        ("explicit forward action", r#""action":"action-forward""#),
+        (
+            "explicit non-forward action",
+            r#""action":"action-proxy-ping""#,
+        ),
+        ("null action", r#""action":null"#),
+        ("empty action-value", r#""action-value":[]"#),
+    ] {
+        let json =
+            format!(r#"{{"rules":[{{"rule_id":1,"rule_id_length":4,"fields":[],{member}}}]}}"#);
+        assert!(
+            RuleContext::from_json_str(&json, registry.clone()).is_err(),
+            "{label} was silently accepted"
+        );
+    }
 }
 
 #[test]
@@ -460,7 +481,7 @@ fn decision_tree_keeps_direction_split_branches_with_different_next_fields_separ
 fn cbor_rule_nature_uses_coreconf_sid_mapping() {
     let registry = SidRegistry::load_path(sid_fixture()).unwrap();
     let root = map(vec![(
-        int(2574),
+        int(sid_value("/ietf-schc:schc")),
         map(vec![(
             int(23),
             array(vec![
@@ -498,7 +519,7 @@ fn cbor_rule_nature_uses_coreconf_sid_mapping() {
 fn cbor_rules_load_universal_option_fields() {
     let registry = SidRegistry::load_path(sid_fixture()).unwrap();
     let root = map(vec![(
-        int(2574),
+        int(sid_value("/ietf-schc:schc")),
         map(vec![(
             int(23),
             array(vec![map(vec![
@@ -539,7 +560,7 @@ fn cbor_rules_load_universal_option_fields() {
 fn cbor_rules_preserve_field_length_function_sids() {
     let registry = SidRegistry::load_path(sid_fixture()).unwrap();
     let root = map(vec![(
-        int(2574),
+        int(sid_value("/ietf-schc:schc")),
         map(vec![(
             int(23),
             array(vec![map(vec![
@@ -573,7 +594,7 @@ fn cbor_rules_preserve_field_length_function_sids() {
 fn cbor_rules_resolve_known_field_length_function_sids() {
     let registry = SidRegistry::load_path(sid_fixture()).unwrap();
     let root = map(vec![(
-        int(2574),
+        int(sid_value("/ietf-schc:schc")),
         map(vec![(
             int(23),
             array(vec![map(vec![
@@ -800,7 +821,7 @@ fn rule_id_validation_covers_json_and_cbor_prefix_cases() {
     assert_eq!(ids, [(2, 2), (6, 3), (0, 1)], "JSON accepted IDs changed");
 
     let root = map(vec![(
-        int(2574),
+        int(sid_value("/ietf-schc:schc")),
         map(vec![(
             int(23),
             array(vec![
@@ -824,6 +845,45 @@ fn rule_id_validation_covers_json_and_cbor_prefix_cases() {
     let error = RuleContext::from_cbor_slice(&cbor, SidRegistry::load_path(sid_fixture()).unwrap())
         .unwrap_err();
     assert_rule_id_prefix_error("CBOR prefix collision", &error, 1, 1, 2, 2);
+}
+
+#[test]
+fn json_rule_id_rejects_width_above_32_bits() {
+    let json =
+        r#"{"rules":[{"rule_id":0,"rule_id_length":33,"nature":"no-compression","fields":[]}] }"#;
+
+    assert!(matches!(
+        RuleContext::from_json_str(json, SidRegistry::default()),
+        Err(SchcError::InvalidRule { rule_index: 0, reason })
+            if reason.contains("rule_id_length 33")
+    ));
+}
+
+#[test]
+fn cbor_rule_id_rejects_width_above_32_bits() {
+    let root = map(vec![(
+        int(sid_value("/ietf-schc:schc")),
+        map(vec![(
+            int(23),
+            array(vec![map(vec![
+                (int(1), int(33)),
+                (int(2), int(0)),
+                (int(3), int(sid_value("nature-no-compression"))),
+                (int(23), array(vec![])),
+            ])]),
+        )]),
+    )]);
+    let mut cbor = Vec::new();
+    ciborium::ser::into_writer(&root, &mut cbor).unwrap();
+
+    assert!(matches!(
+        RuleContext::from_cbor_slice(
+            &cbor,
+            SidRegistry::load_path(sid_fixture()).unwrap()
+        ),
+        Err(SchcError::InvalidRule { rule_index: 0, reason })
+            if reason.contains("rule_id_length 33")
+    ));
 }
 
 #[test]

@@ -41,7 +41,7 @@ impl LengthResolver {
                     LengthUnit::Bits => Ok(value),
                 }
             }
-            FieldLength::VariableBytes | FieldLength::VariableBits => {
+            FieldLength::VariableBytes | FieldLength::VariableBits | FieldLength::Remaining => {
                 Err(SchcError::InvalidResidue(
                     "variable field length must be read from residue".to_owned(),
                 ))

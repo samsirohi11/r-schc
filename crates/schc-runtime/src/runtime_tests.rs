@@ -1,34 +1,69 @@
 use super::*;
+use schc_core::packet::{Ipv6UdpPacket, PacketMetadata};
 use schc_core::{RuleContext, SchcError, SidRegistry};
+use std::net::Ipv6Addr;
 
 fn fixture(name: &str) -> String {
     format!("{}/../../fixtures/core/{name}", env!("CARGO_MANIFEST_DIR"))
 }
 
 fn context() -> RuleContext {
-    let sid = SidRegistry::load_path(fixture("ietf-schc@2026-05-07.sid")).unwrap();
+    let sid = SidRegistry::load_path(fixture("ietf-schc@2026-09-22.sid")).unwrap();
     let sor = std::fs::read(fixture("core.sor")).unwrap();
     RuleContext::from_cbor_slice(&sor, sid).unwrap()
 }
 
-fn corpus_vector(name: &str) -> serde_json::Value {
-    let corpus: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(fixture("vectors.json")).unwrap()).unwrap();
-    corpus["vectors"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|vector| vector["name"] == name)
-        .unwrap()
-        .clone()
+fn core_address(iid: u8) -> Ipv6Addr {
+    match iid {
+        1 => "2001:db8::1".parse().unwrap(),
+        2 => "2001:db8::2".parse().unwrap(),
+        _ => unreachable!("core packets use the device and application IIDs"),
+    }
 }
 
-fn frame_vector(name: &str) -> (Vec<u8>, usize) {
-    let vector = corpus_vector(name);
-    (
-        hex::decode(vector["compressed_hex"].as_str().unwrap()).unwrap(),
-        usize::try_from(vector["bit_len"].as_u64().unwrap()).unwrap(),
+fn udp_packet(
+    source_iid: u8,
+    destination_iid: u8,
+    source_port: u16,
+    destination_port: u16,
+    payload: &[u8],
+) -> Vec<u8> {
+    Ipv6UdpPacket::new(
+        PacketMetadata::new(
+            core_address(source_iid),
+            core_address(destination_iid),
+            source_port,
+            destination_port,
+            0,
+            0,
+            64,
+        ),
+        payload,
     )
+    .unwrap()
+    .to_vec()
+}
+
+fn ordinary_packet() -> Vec<u8> {
+    udp_packet(1, 2, 5683, 5683, b"unread")
+}
+
+fn external_iid_packet() -> Vec<u8> {
+    udp_packet(1, 2, 5686, 5683, b"external")
+}
+
+fn no_compression_packet() -> Vec<u8> {
+    let payload = b"raw!";
+    let source = core_address(1);
+    let destination = core_address(2);
+    let mut packet = Vec::with_capacity(40 + payload.len());
+    packet.extend_from_slice(&[0x60, 0, 0, 0]);
+    packet.extend_from_slice(&u16::try_from(payload.len()).unwrap().to_be_bytes());
+    packet.extend_from_slice(&[59, 64]);
+    packet.extend_from_slice(&source.octets());
+    packet.extend_from_slice(&destination.octets());
+    packet.extend_from_slice(payload);
+    packet
 }
 
 #[test]
@@ -76,11 +111,22 @@ fn profile_validates_exact_iid_width_and_redacts_debug() {
 #[test]
 fn runtime_rejects_missing_profile_values_as_core_errors() {
     let device = DeviceId::new("prototype-device").unwrap();
-    let runtime = Runtime::new(device.clone(), context(), DeviceProfile::default()).unwrap();
-    let (bytes, bit_len) = frame_vector("udp-external-iid-reconstruction");
-    let frame = SchcFrame::new(bytes, bit_len).unwrap();
-    let error = runtime
-        .decode_detailed(&device, Endpoint::Core, PacketFlow::Uplink, &frame)
+    let packet = external_iid_packet();
+    let profile = DeviceProfile::new(Some(iid(1)), Some(iid(2)));
+    let configured = Runtime::new(device.clone(), context(), profile).unwrap();
+    let encoded = configured
+        .encode_detailed(&device, Endpoint::Device, PacketFlow::Uplink, &packet)
+        .unwrap();
+    assert_eq!(encoded.rule_id().value(), 24);
+    let decoded = configured
+        .decode_detailed(&device, Endpoint::Core, PacketFlow::Uplink, encoded.frame())
+        .unwrap();
+    assert_eq!(decoded.packet(), packet);
+
+    let missing_profile =
+        Runtime::new(device.clone(), context(), DeviceProfile::default()).unwrap();
+    let error = missing_profile
+        .decode_detailed(&device, Endpoint::Core, PacketFlow::Uplink, encoded.frame())
         .unwrap_err();
     assert!(matches!(
         error,
@@ -92,30 +138,20 @@ fn runtime_rejects_missing_profile_values_as_core_errors() {
 fn runtime_allows_ordinary_selected_rule_without_external_profile() {
     let device = DeviceId::new("prototype-device").unwrap();
     let runtime = Runtime::new(device.clone(), context(), DeviceProfile::default()).unwrap();
-    let packet = hex::decode(
-        corpus_vector("udp-coap-token-options-variable-bit")["packet_hex"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
+    let packet = ordinary_packet();
 
     let encoded = runtime
         .encode_detailed(&device, Endpoint::Device, PacketFlow::Uplink, &packet)
         .unwrap();
 
-    assert_eq!(encoded.rule_id().value(), 16);
+    assert_eq!(encoded.rule_id().value(), 17);
 }
 
 #[test]
 fn runtime_rejects_missing_profile_values_for_selected_external_rule() {
     let device = DeviceId::new("prototype-device").unwrap();
     let runtime = Runtime::new(device.clone(), context(), DeviceProfile::default()).unwrap();
-    let packet = hex::decode(
-        corpus_vector("udp-external-iid-reconstruction")["packet_hex"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
+    let packet = external_iid_packet();
 
     let error = runtime
         .encode_detailed(&device, Endpoint::Device, PacketFlow::Uplink, &packet)
@@ -131,12 +167,7 @@ fn runtime_rejects_missing_profile_values_for_selected_external_rule() {
 #[test]
 fn runtime_rejects_external_iid_profile_mismatches_on_encode() {
     let device = DeviceId::new("prototype-device").unwrap();
-    let packet = hex::decode(
-        corpus_vector("udp-external-iid-reconstruction")["packet_hex"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
+    let packet = external_iid_packet();
     let cases = [
         (
             "device IID",
@@ -177,12 +208,7 @@ fn runtime_rejects_external_iid_profile_mismatches_on_encode() {
 fn runtime_allows_no_compression_without_external_profile() {
     let device = DeviceId::new("prototype-device").unwrap();
     let runtime = Runtime::new(device.clone(), context(), DeviceProfile::default()).unwrap();
-    let packet = hex::decode(
-        corpus_vector("no-compression-fallback")["packet_hex"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
+    let packet = no_compression_packet();
 
     let encoded = runtime
         .encode_detailed(&device, Endpoint::Device, PacketFlow::Uplink, &packet)
@@ -330,12 +356,7 @@ fn fragmentation_is_a_typed_runtime_error() {
     .unwrap();
     let device = DeviceId::new("prototype-device").unwrap();
     let runtime = Runtime::new(device.clone(), context, DeviceProfile::default()).unwrap();
-    let packet = hex::decode(
-        corpus_vector("udp-sent-checksum")["packet_hex"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
+    let packet = ordinary_packet();
     let encode_error = runtime
         .encode_detailed(&device, Endpoint::Device, PacketFlow::Uplink, &packet)
         .unwrap_err();
@@ -425,7 +446,7 @@ fn outer_external_context() -> RuleContext {
     ]
     .join(",");
     let json = format!(r#"{{"rules":[{{"rule_id":12,"rule_id_length":4,"fields":[{fields}]}}]}}"#);
-    let sid = SidRegistry::load_path(fixture("ietf-schc@2026-05-07.sid")).unwrap();
+    let sid = SidRegistry::load_path(fixture("ietf-schc@2026-09-22.sid")).unwrap();
     RuleContext::from_json_str(&json, sid).unwrap()
 }
 
@@ -535,7 +556,7 @@ fn embedded_external_context() -> RuleContext {
     .collect::<Vec<_>>()
     .join(",");
     let json = format!(r#"{{"rules":[{{"rule_id":12,"rule_id_length":4,"fields":[{fields}]}}]}}"#);
-    let sid = SidRegistry::load_path(fixture("ietf-schc@2026-05-07.sid")).unwrap();
+    let sid = SidRegistry::load_path(fixture("ietf-schc@2026-09-22.sid")).unwrap();
     RuleContext::from_json_str(&json, sid).unwrap()
 }
 

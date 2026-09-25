@@ -395,16 +395,55 @@ fn decode_field_len(
     fields: &FieldStore,
 ) -> Result<usize> {
     match (&field.length, field.action) {
+        (FieldLength::Remaining, Cda::NotSent) => not_sent_target_bit_len(field),
+        (
+            FieldLength::Remaining | FieldLength::VariableBytes | FieldLength::VariableBits,
+            Cda::MappingSent,
+        ) => Ok(0),
+        (FieldLength::Remaining, Cda::Lsb) => {
+            let MatchingOperator::Msb(msb_bits) = field.matching else {
+                return Err(SchcError::InvalidResidue(
+                    "lsb requires an msb matching operator".to_owned(),
+                ));
+            };
+            let bit_len = reader.remaining().checked_add(msb_bits).ok_or_else(|| {
+                SchcError::InvalidResidue("field length overflows usize".to_owned())
+            })?;
+            if is_byte_oriented_payload(&field.field) && !bit_len.is_multiple_of(8) {
+                return Err(SchcError::InvalidResidue(format!(
+                    "fl-remaining payload length is not byte aligned: {bit_len} bits"
+                )));
+            }
+            Ok(bit_len)
+        }
+        (FieldLength::Remaining, _) => {
+            let remaining = reader.remaining();
+            if is_byte_oriented_payload(&field.field) && !remaining.is_multiple_of(8) {
+                return Err(SchcError::InvalidResidue(format!(
+                    "fl-remaining payload length is not byte aligned: {remaining} bits"
+                )));
+            }
+            Ok(remaining)
+        }
         (FieldLength::VariableBytes | FieldLength::VariableBits, Cda::NotSent) => {
             not_sent_target_bit_len(field)
         }
         // Mapping-sent fields derive their length from the selected mapping
         // entry, not from a residue length prefix.
-        (FieldLength::VariableBytes | FieldLength::VariableBits, Cda::MappingSent) => Ok(0),
         (FieldLength::VariableBytes, _) => Ok(read_variable_length_prefix(reader)? * 8),
         (FieldLength::VariableBits, _) => read_variable_length_prefix(reader),
         (length, _) => lengths.resolve(length, fields),
     }
+}
+
+fn is_byte_oriented_payload(field: &FieldRef) -> bool {
+    matches!(
+        field,
+        FieldRef::Payload
+            | FieldRef::Udp("fid-udp-payload")
+            | FieldRef::Coap("fid-coap-payload")
+            | FieldRef::Icmpv6("fid-icmpv6-payload")
+    )
 }
 
 fn not_sent_target_bit_len(field: &FieldRule) -> Result<usize> {

@@ -127,6 +127,11 @@ pub enum FieldLength {
     FixedBits(usize),
     /// A variable number of bytes.
     VariableBytes,
+    /// A field whose residue extends to the end of the SCHC packet (`fl-remaining`).
+    ///
+    /// Unlike [`Self::VariableBytes`], no length prefix is serialized. The
+    /// field must be the final entry in its rule.
+    Remaining,
     /// A variable number of bits.
     VariableBits,
     /// Length is taken from the CoAP token length field.

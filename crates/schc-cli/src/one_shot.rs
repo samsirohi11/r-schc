@@ -193,6 +193,7 @@ fn format_field_length(length: &FieldLength) -> String {
         FieldLength::FixedBits(bits) => format!("{bits}b"),
         FieldLength::VariableBytes => "variable-bytes".to_owned(),
         FieldLength::VariableBits => "variable-bits".to_owned(),
+        FieldLength::Remaining => "remaining".to_owned(),
         FieldLength::TokenLength => "token-length".to_owned(),
         FieldLength::FromPreviousField { entry_index, unit } => {
             format!("previous-field:{entry_index}/{}", format_length_unit(*unit))
