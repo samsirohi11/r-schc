@@ -118,9 +118,33 @@ impl Compressor {
     /// Returns [`SchcError::InvalidResidue`] when residue encoding cannot be
     /// represented.
     pub fn compress(&self, direction: Direction, packet: &[u8]) -> Result<CompressedDatagram> {
+        self.compress_selected(direction, packet, None)
+    }
+
+    /// Encodes with one matching rule instead of choosing the shortest rule.
+    ///
+    /// # Errors
+    /// Returns the normal compression errors when this rule cannot encode the packet.
+    pub fn compress_with_rule(
+        &self,
+        direction: Direction,
+        packet: &[u8],
+        rule_id: crate::RuleId,
+    ) -> Result<CompressedDatagram> {
+        self.compress_selected(direction, packet, Some(rule_id))
+    }
+
+    fn compress_selected(
+        &self,
+        direction: Direction,
+        packet: &[u8],
+        selected: Option<crate::RuleId>,
+    ) -> Result<CompressedDatagram> {
         if let Err(error) = Ipv6Packet::parse(packet) {
             if let Some(candidate) = self.empty_no_compression_candidate(packet)? {
-                return Ok(candidate.datagram);
+                if selected.is_none_or(|id| candidate.datagram.rule_id() == id) {
+                    return Ok(candidate.datagram);
+                }
             }
             return Err(error);
         }
@@ -140,6 +164,7 @@ impl Compressor {
 
         if let Some(candidate) = candidates
             .into_iter()
+            .filter(|candidate| selected.is_none_or(|id| candidate.datagram.rule_id() == id))
             .min_by_key(|candidate| (candidate.datagram.bit_len, candidate.rule_order))
         {
             if let Some(error) = candidate.external_error {

@@ -1,7 +1,7 @@
 use crate::{DecodedResult, DeviceId, DeviceProfile, EncodedResult, FrameError, SchcFrame};
 use schc_core::{
     Compressor, Decompressor, Direction, ExternalValueProvider, FieldRef, Position, RuleContext,
-    SchcError,
+    RuleId, SchcError,
 };
 use std::sync::Arc;
 use thiserror::Error;
@@ -129,6 +129,28 @@ impl Runtime {
         let rule_id = compressed.rule_id();
         let frame = SchcFrame::new(compressed.bytes().to_vec(), compressed.bit_len())?;
         Ok(EncodedResult::new(frame, rule_id))
+    }
+
+    /// Encodes with a specified matching rule, for canonical residue validation.
+    ///
+    /// # Errors
+    /// Returns a wrong-device, endpoint, frame or selected-rule compression error.
+    pub fn encode_with_rule_detailed(
+        &self,
+        device: &DeviceId,
+        endpoint: Endpoint,
+        flow: PacketFlow,
+        packet: &[u8],
+        rule_id: RuleId,
+    ) -> Result<EncodedResult, RuntimeError> {
+        self.ensure_device(device)?;
+        let direction = encode_direction(endpoint, flow)?;
+        let compressed = self
+            .compressor
+            .compress_with_rule(direction, packet, rule_id)
+            .map_err(map_core_error)?;
+        let frame = SchcFrame::new(compressed.bytes().to_vec(), compressed.bit_len())?;
+        Ok(EncodedResult::new(frame, compressed.rule_id()))
     }
 
     /// Decodes one exact-bit frame and reports the matched `RuleID`.
